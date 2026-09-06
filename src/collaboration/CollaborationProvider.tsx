@@ -19,6 +19,11 @@ import {
   type CollaborationStatus,
 } from "./CollaborationContext";
 import { resolveCollaborationConnectionState } from "../lib/collaborationStatus";
+import {
+  forgetCollaborationSession,
+  loadRecentCollaborationSessions,
+  rememberCollaborationSession,
+} from "../lib/collaborationRecents";
 const PARTICIPANT_COLORS = ["#6D4AAE", "#2563EB", "#059669", "#D97706", "#DB2777", "#0891B2"];
 const DOCUMENT_KEYS = ["meta", "templateId", "theme", "nodes", "edges", "layout", "frames"] as const;
 const CONNECTION_TIMEOUT_MS = 12_000;
@@ -81,6 +86,11 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<string>();
   const [isHost, setIsHost] = useState(false);
   const [transport, setTransport] = useState<CollaborationTransport>(initialTransport);
+  const [recentSessions, setRecentSessions] = useState(() =>
+    typeof window === "undefined"
+      ? []
+      : loadRecentCollaborationSessions(window.localStorage),
+  );
   const selectedNodeIds = useOrgChartStore((state) => state.selectedNodeIds);
 
   useEffect(() => {
@@ -141,7 +151,26 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
       documentReadyRef.current = host;
       setIsHost(host);
       resetFileHandleOnNextRemoteRef.current = !host;
-      localStorage.setItem("collaboration-display-name", name);
+      try {
+        localStorage.setItem("collaboration-display-name", name);
+      } catch {
+        // Le mode privé peut bloquer le stockage local sans bloquer la session.
+      }
+      const sessionOpenedAt = Date.now();
+      let lastRememberedTitle = "";
+      const rememberSession = (title: string) => {
+        const normalizedTitle = title.trim() || "Session collaborative";
+        if (normalizedTitle === lastRememberedTitle) return;
+        lastRememberedTitle = normalizedTitle;
+        setRecentSessions(
+          rememberCollaborationSession(window.localStorage, {
+            invite: sessionInvite,
+            title: normalizedTitle,
+            displayName: name,
+            lastOpenedAt: sessionOpenedAt,
+          }),
+        );
+      };
 
       try {
         await stopRuntime();
@@ -157,6 +186,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
               .applyCollaborativeFile(file, resetFileHandleOnNextRemoteRef.current);
             resetFileHandleOnNextRemoteRef.current = false;
             applyingRemoteRef.current = false;
+            rememberSession(file.meta.title);
           },
           onParticipants: setParticipants,
           onPeers: setPeerCount,
@@ -196,6 +226,7 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
           },
         });
         runtimeRef.current = runtime;
+        rememberSession(useOrgChartStore.getState().meta.title);
         setInvite(sessionInvite);
         const url = buildCollaborationUrl(sessionInvite);
         setShareUrl(url);
@@ -277,6 +308,37 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
     runtimeRef.current?.updatePresence({ editingNodeId: nodeId });
   }, []);
 
+  const openDialog = useCallback(() => {
+    setRecentSessions(loadRecentCollaborationSessions(window.localStorage));
+    setDialogOpen(true);
+  }, []);
+
+  const forgetRecentSession = useCallback((sessionInvite: CollaborationInvite) => {
+    setRecentSessions(
+      forgetCollaborationSession(window.localStorage, sessionInvite),
+    );
+  }, []);
+
+  const prepareRecentSession = useCallback((sessionInvite: CollaborationInvite) => {
+    setStatus("idle");
+    setInvite(sessionInvite);
+    setShareUrl(buildCollaborationUrl(sessionInvite));
+    setError(undefined);
+    setNotice(undefined);
+    setDialogOpen(true);
+    window.history.replaceState(null, "", buildCollaborationUrl(sessionInvite));
+  }, []);
+
+  const cancelPendingSession = useCallback(() => {
+    setStatus("idle");
+    setInvite(undefined);
+    setShareUrl(undefined);
+    setError(undefined);
+    setNotice(undefined);
+    setRecentSessions(loadRecentCollaborationSessions(window.localStorage));
+    window.history.replaceState(null, "", removeCollaborationInviteFromUrl());
+  }, []);
+
   const value = useMemo<CollaborationContextValue>(
     () => ({
       status,
@@ -296,10 +358,14 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
       notice,
       isHost,
       transport,
-      openDialog: () => setDialogOpen(true),
+      recentSessions,
+      openDialog,
       closeDialog: () => setDialogOpen(false),
       startSession,
       joinSession,
+      prepareRecentSession,
+      cancelPendingSession,
+      forgetRecentSession,
       leaveSession,
       updateCursor,
       updateEditingNode,
@@ -318,8 +384,13 @@ export function CollaborationProvider({ children }: { children: ReactNode }) {
       notice,
       isHost,
       transport,
+      recentSessions,
+      openDialog,
       startSession,
       joinSession,
+      prepareRecentSession,
+      cancelPendingSession,
+      forgetRecentSession,
       leaveSession,
       updateCursor,
       updateEditingNode,

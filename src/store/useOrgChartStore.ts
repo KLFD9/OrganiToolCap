@@ -53,6 +53,11 @@ interface HistorySnapshot {
 
 const MAX_HISTORY = 50;
 
+export interface SaveSnapshot {
+  documentSession: number;
+  file: OrgChartFile;
+}
+
 interface OrgChartState {
   meta: OrgChartFile["meta"];
   templateId: string;
@@ -64,6 +69,8 @@ interface OrgChartState {
   frames: OrgFrame[];
 
   fileHandle?: FileSystemFileHandle;
+  /** Identité locale du document ouvert, jamais sérialisée. */
+  documentSession: number;
   isDirty: boolean;
   selectedNodeIds: string[];
   /** Page (frame) sélectionnée dans le navigateur de pages ou le canevas — mutuellement exclusif avec selectedNodeIds. */
@@ -93,7 +100,9 @@ interface OrgChartState {
    */
   applyCollaborativeFile: (file: OrgChartFile, resetFileHandle?: boolean) => void;
   toFile: () => OrgChartFile;
-  markSaved: (handle?: FileSystemFileHandle) => void;
+  captureSaveSnapshot: () => SaveSnapshot;
+  /** Confirme uniquement la version réellement écrite ; false si le document a changé. */
+  markSaved: (handle: FileSystemFileHandle | undefined, snapshot: SaveSnapshot) => boolean;
 
   // -- méta --
   setTitle: (title: string) => void;
@@ -221,6 +230,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
   frames: initialChart.frames ?? [],
 
   fileHandle: undefined,
+  documentSession: 0,
   isDirty: false,
   selectedNodeIds: [],
   selectedFrameId: initialChart.frames?.[0]?.id ?? null,
@@ -291,7 +301,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
     }),
 
   loadFile: (file, handle) =>
-    set(() => {
+    set((s) => {
       const normalized = normalizeFrameIds(file);
       return {
         meta: normalized.meta,
@@ -302,6 +312,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
         layout: normalized.layout,
         frames: normalized.frames ?? [],
         fileHandle: handle,
+        documentSession: s.documentSession + 1,
         isDirty: false,
         selectedNodeIds: [],
         selectedFrameId: normalized.frames?.[0]?.id ?? null,
@@ -326,6 +337,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
         // Un CSV produit un nouveau document : ne jamais réutiliser
         // silencieusement le chemin du fichier .orgchart précédent.
         fileHandle: undefined,
+        documentSession: s.documentSession + 1,
         isDirty: true,
         selectedNodeIds: [],
         selectedFrameId: normalized.frames?.[0]?.id ?? null,
@@ -345,6 +357,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
         layout: normalized.layout,
         frames: normalized.frames ?? [],
         fileHandle: resetFileHandle ? undefined : s.fileHandle,
+        documentSession: s.documentSession + (resetFileHandle ? 1 : 0),
         isDirty: true,
         selectedNodeIds: s.selectedNodeIds.filter((id) =>
           normalized.nodes.some((node) => node.id === id),
@@ -378,8 +391,19 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
     };
   },
 
-  markSaved: (handle) =>
-    set((s) => ({ isDirty: false, fileHandle: handle ?? s.fileHandle })),
+  captureSaveSnapshot: () => ({
+    documentSession: get().documentSession,
+    file: get().toFile(),
+  }),
+
+  markSaved: (handle, snapshot) => {
+    const current = get();
+    // Une écriture commencée sur A ne doit ni nettoyer B, ni lui attribuer le chemin de A.
+    if (current.documentSession !== snapshot.documentSession) return false;
+    const unchanged = JSON.stringify(current.toFile()) === JSON.stringify(snapshot.file);
+    set({ isDirty: !unchanged, fileHandle: handle ?? current.fileHandle });
+    return unchanged;
+  },
 
   setTitle: (title) =>
     set((s) => {

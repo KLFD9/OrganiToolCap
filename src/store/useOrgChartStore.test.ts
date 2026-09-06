@@ -11,6 +11,60 @@ describe("useOrgChartStore", () => {
     useOrgChartStore.getState().loadFile(createBlankChart("blank"));
   });
 
+  it("ne valide que la version réellement enregistrée et conserve les nouvelles modifications", () => {
+    const store = useOrgChartStore.getState();
+    store.setTitle("Version enregistrée");
+    const snapshot = store.captureSaveSnapshot();
+    store.setTitle("Modification pendant l’écriture");
+    const handle = { name: "document.orgchart.json" } as FileSystemFileHandle;
+
+    expect(store.markSaved(handle, snapshot)).toBe(false);
+    expect(useOrgChartStore.getState().isDirty).toBe(true);
+    expect(useOrgChartStore.getState().meta.title).toBe("Modification pendant l’écriture");
+    expect(useOrgChartStore.getState().fileHandle).toBe(handle);
+  });
+
+  it("ignore la fin d’un enregistrement après ouverture d’un autre document même identique", () => {
+    const store = useOrgChartStore.getState();
+    const snapshot = store.captureSaveSnapshot();
+    const currentHandle = { name: "nouveau.orgchart.json" } as FileSystemFileHandle;
+    store.loadFile(snapshot.file, currentHandle);
+    store.setTitle("Autre document modifié");
+
+    expect(store.markSaved({ name: "ancien.orgchart.json" } as FileSystemFileHandle, snapshot)).toBe(false);
+    expect(useOrgChartStore.getState().fileHandle).toBe(currentHandle);
+    expect(useOrgChartStore.getState().isDirty).toBe(true);
+  });
+
+  it("ignore la fin d’un enregistrement après un import annulable", () => {
+    const store = useOrgChartStore.getState();
+    const snapshot = store.captureSaveSnapshot();
+    store.loadImportedFile(createBlankChart("blank"));
+    expect(store.markSaved({} as FileSystemFileHandle, snapshot)).toBe(false);
+    expect(useOrgChartStore.getState().fileHandle).toBeUndefined();
+    expect(useOrgChartStore.getState().isDirty).toBe(true);
+  });
+
+  it("accepte une écriture inchangée malgré les changements de sélection et de vue", () => {
+    const store = useOrgChartStore.getState();
+    store.setTitle("Version complète");
+    const snapshot = store.captureSaveSnapshot();
+    store.selectNode(store.nodes[0].id);
+    store.togglePageGuide();
+    const handle = {} as FileSystemFileHandle;
+    expect(store.markSaved(handle, snapshot)).toBe(true);
+    expect(useOrgChartStore.getState().isDirty).toBe(false);
+    expect(useOrgChartStore.getState().fileHandle).toBe(handle);
+  });
+
+  it("conserve comme non enregistrée une mise à jour collaborative reçue pendant l’écriture", () => {
+    const store = useOrgChartStore.getState();
+    const snapshot = store.captureSaveSnapshot();
+    store.applyCollaborativeFile({ ...snapshot.file, meta: { ...snapshot.file.meta, title: "Mise à jour distante" } });
+    expect(store.markSaved(undefined, snapshot)).toBe(false);
+    expect(useOrgChartStore.getState().isDirty).toBe(true);
+  });
+
   it("addNode attaches a child to its parent and selects it", () => {
     const { addNode } = useOrgChartStore.getState();
     const rootId = useOrgChartStore.getState().nodes[0].id;

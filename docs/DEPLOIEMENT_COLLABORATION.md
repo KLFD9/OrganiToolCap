@@ -17,6 +17,11 @@ Les relais de découverte ne stockent pas l’organigramme. Le fichier
 `.orgchart.json` reste la source de vérité et la session conserve un brouillon
 local dans chaque navigateur.
 
+Les cinq derniers liens ouverts sont mémorisés uniquement dans le stockage local
+du navigateur, pendant 30 jours. Ils apparaissent dans « Partager en direct » et
+peuvent être oubliés individuellement. Cette liste n’est jamais envoyée à
+Vercel ni aux relais.
+
 ## Déploiement
 
 1. Déployer la branche principale sur Vercel.

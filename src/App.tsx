@@ -7,21 +7,24 @@ import { Inspector } from "./components/Inspector";
 import { ExportDialog } from "./components/ExportDialog";
 import { useOrgChartStore } from "./store/useOrgChartStore";
 import { saveDraft, loadDraft } from "./lib/db";
+import { createDraftAutosave, documentChanged } from "./lib/draftAutosave";
 import { computeHiddenNodeIds } from "./lib/hierarchy";
 import { TemplatePicker } from "./components/TemplatePicker";
 import { Directory } from "./components/Directory";
 import { PageRail } from "./components/PageRail";
 import { createBlankChart, createEmptyChart, prepareDraftForResume } from "./templates/blank";
 import { CollaborationDialog } from "./components/CollaborationDialog";
-
-const AUTOSAVE_DEBOUNCE_MS = 1500;
+import { isCanvasShortcutTarget, isTextEditingTarget } from "./lib/keyboardShortcuts";
+import { isHierarchyEdge } from "./types/orgchart";
 
 function App() {
   const canvasRef = useRef<HTMLDivElement>(null);
+  const inspectorToggleRef = useRef<HTMLButtonElement>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [resumeNotice, setResumeNotice] = useState<string | null>(null);
   const [draftHydrated, setDraftHydrated] = useState(false);
+  const [draftFailed, setDraftFailed] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 1280);
   const [pageRailOpen, setPageRailOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 1180);
   const [compactWorkspace, setCompactWorkspace] = useState(() => typeof window !== "undefined" && window.innerWidth < 1280);
@@ -79,15 +82,17 @@ function App() {
   // brouillon de confort : le fichier .orgchart.json demeure la source de vérité.
   useEffect(() => {
     let active = true;
+    const initialDocument = useOrgChartStore.getState();
     loadDraft()
       .then((draft) => {
-        if (!active || !draft) return;
+        if (!active || !draft || documentChanged(useOrgChartStore.getState(), initialDocument)) return;
         loadFile(prepareDraftForResume(draft.data));
         useOrgChartStore.setState({ isDirty: true });
         setResumeNotice(`Dernier travail repris · ${new Date(draft.savedAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`);
       })
       .catch(() => {
         // Un brouillon IndexedDB illisible ne doit jamais bloquer l'éditeur.
+        if (active) setDraftFailed(true);
       })
       .finally(() => {
         if (active) setDraftHydrated(true);
@@ -107,22 +112,11 @@ function App() {
   // modifications non enregistrées existent, pour ne pas réécrire le
   // brouillon en boucle quand l'état est propre.
   useEffect(() => {
-    let timer: number | undefined;
-    const unsubscribe = useOrgChartStore.subscribe((state, previous) => {
-      const documentChanged =
-        state.meta !== previous.meta ||
-        state.theme !== previous.theme ||
-        state.nodes !== previous.nodes ||
-        state.edges !== previous.edges ||
-        state.layout !== previous.layout ||
-        state.frames !== previous.frames;
-      if (!state.isDirty || !documentChanged) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => void saveDraft(state.toFile()), AUTOSAVE_DEBOUNCE_MS);
-    });
+    const autosave = createDraftAutosave(saveDraft, setDraftFailed);
+    const unsubscribe = useOrgChartStore.subscribe(autosave.update);
     return () => {
       unsubscribe();
-      window.clearTimeout(timer);
+      autosave.dispose();
     };
   }, []);
 
@@ -141,20 +135,22 @@ function App() {
   // Raccourcis clavier
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
       const mod = e.ctrlKey || e.metaKey;
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target instanceof HTMLElement &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-      const active = document.activeElement as HTMLElement | null;
-      const focusInCanvas =
-        !active || active === document.body || Boolean(active.closest(".react-flow"));
+      const isEditable = isTextEditingTarget(e.target);
+      const focusInCanvas = !directoryOpen && isCanvasShortcutTarget(document.activeElement);
+
+      // Les fenêtres possèdent leurs touches ; aucune commande ne doit
+      // modifier le document derrière un dialogue, même avant son focus.
+      if (exportOpen || templatePickerOpen || document.querySelector('[aria-modal="true"]')) return;
 
       if (e.key === "Escape" && presentationMode) {
         e.preventDefault();
         setPresentationMode(false);
         return;
       }
+
+      if (presentationMode) return;
 
       // Échap ferme l'annuaire — sauf pendant l'édition d'une cellule,
       // où il annule l'édition (géré par la cellule elle-même).
@@ -171,6 +167,10 @@ function App() {
           ?.click();
         return;
       }
+
+      // Ctrl/Cmd+Z appartient au champ en cours d'édition, comme ses
+      // touches de suppression et de navigation.
+      if (isEditable) return;
 
       if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -200,7 +200,7 @@ function App() {
         return;
       }
 
-      if (!isEditable && (e.key === "Delete" || e.key === "Backspace") && selectedNodeIds.length > 0) {
+      if (focusInCanvas && !mod && !e.altKey && (e.key === "Delete" || e.key === "Backspace") && selectedNodeIds.length > 0) {
         e.preventDefault();
         deleteNodes(selectedNodeIds);
         return;
@@ -209,7 +209,7 @@ function App() {
       // Ajout rapide façon Miro/FigJam : Tab = subordonné, Entrée = collègue.
       // Uniquement quand le focus est sur le canvas (jamais sur la toolbar ou
       // un champ), pour préserver la navigation clavier standard.
-      if (!isEditable && !mod && selectedNodeIds.length === 1 && (e.key === "Tab" || e.key === "Enter")) {
+      if (!mod && !e.altKey && !e.shiftKey && selectedNodeIds.length === 1 && (e.key === "Tab" || e.key === "Enter")) {
         if (focusInCanvas) {
           e.preventDefault();
           const id = selectedNodeIds[0];
@@ -217,14 +217,14 @@ function App() {
             addNode(id);
           } else {
             // Collègue : même responsable hiérarchique que le membre sélectionné (racine si aucun)
-            addNode(edges.find((ed) => ed.kind !== "dotted" && ed.target === id)?.source);
+            addNode(edges.find((ed) => isHierarchyEdge(ed) && ed.target === id)?.source);
           }
           return;
         }
       }
 
       // Déplacement clavier précis
-      if (!isEditable && focusInCanvas && selectedNodeIds.length > 0) {
+      if (focusInCanvas && !mod && !e.altKey && selectedNodeIds.length > 0) {
         const step = e.shiftKey ? 20 : 4;
         let dx = 0;
         let dy = 0;
@@ -248,7 +248,7 @@ function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, selectedNodeIds, deleteNodes, nodes, setNodePositions, presentationMode, directoryOpen, addNode, duplicateNode, edges]);
+  }, [undo, redo, selectedNodeIds, deleteNodes, nodes, setNodePositions, presentationMode, directoryOpen, exportOpen, templatePickerOpen, addNode, duplicateNode, edges]);
 
   const handleNew = (choice: string) => {
     setTemplatePickerOpen(false);
@@ -287,6 +287,15 @@ function App() {
           />
         )}
 
+        {!presentationMode && draftFailed && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+            <span>La reprise automatique est indisponible. Enregistrez votre fichier pour conserver votre travail.</span>
+            <button type="button" onClick={() => document.querySelector<HTMLButtonElement>("[data-action='save']")?.click()} className="rounded-md px-3 py-1.5 font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600">
+              Enregistrer le fichier
+            </button>
+          </div>
+        )}
+
         {/* Confirmation discrète : la reprise est automatique et réversible via Nouveau/Ouvrir. */}
         {!presentationMode && resumeNotice && (
           <div
@@ -311,6 +320,8 @@ function App() {
           {/* Left Sidebar (PageRail) */}
           {!presentationMode && !directoryOpen && (
             <aside
+              inert={!pageRailOpen}
+              aria-hidden={!pageRailOpen}
               className={`${compactWorkspace ? "absolute inset-y-0 left-0 z-30 shadow-2xl" : "shrink-0"} border-r transition-all duration-300 ease-in-out h-full overflow-hidden ${
                 pageRailOpen ? "w-64 opacity-100" : "w-0 opacity-0 border-r-transparent"
               } ${
@@ -399,6 +410,9 @@ function App() {
             {/* Toggle Sidebar Button */}
             {!presentationMode && (
               <button
+                ref={inspectorToggleRef}
+                aria-expanded={inspectorOpen}
+                aria-controls="editor-inspector"
                 onClick={() => setInspectorOpen((open) => !open)}
                 title={inspectorOpen ? "Masquer le panneau d'inspection" : "Afficher le panneau d'inspection"}
                 className={`absolute right-4 top-4 z-10 flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium shadow-sm transition-all duration-200 hover:scale-102 active:scale-98 ${
@@ -441,6 +455,10 @@ function App() {
           {/* Inspector Panel */}
           {!presentationMode && (
             <aside
+              id="editor-inspector"
+              aria-label="Propriétés de l’organigramme"
+              inert={!inspectorOpen}
+              aria-hidden={!inspectorOpen}
               className={`${compactWorkspace ? "absolute inset-y-0 right-0 z-30 shadow-2xl" : "shrink-0"} border-l transition-all duration-300 ease-in-out h-full overflow-hidden ${
                 inspectorOpen ? "w-80 opacity-100" : "w-0 opacity-0 border-l-transparent"
               } ${
@@ -451,7 +469,10 @@ function App() {
             >
               {compactWorkspace && inspectorOpen && (
                 <button
-                  onClick={() => setInspectorOpen(false)}
+                  onClick={() => {
+                    setInspectorOpen(false);
+                    inspectorToggleRef.current?.focus();
+                  }}
                   aria-label="Fermer le panneau de propriétés"
                   className="absolute right-2 top-2 z-40 flex h-8 w-8 items-center justify-center rounded-lg text-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
                 >

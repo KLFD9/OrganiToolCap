@@ -141,10 +141,15 @@ export async function openOrgChartFile(): Promise<OpenResult> {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".json,.orgchart.json,.pptx,.pdf,application/json,application/pdf";
+    input.oncancel = () => {
+      input.remove();
+      reject(new DOMException("Ouverture annulée.", "AbortError"));
+    };
     input.onchange = async () => {
+      input.remove();
       const f = input.files?.[0];
       if (!f) {
-        reject(new Error("Aucun fichier sélectionné."));
+        reject(new DOMException("Ouverture annulée.", "AbortError"));
         return;
       }
       try {
@@ -159,6 +164,8 @@ export async function openOrgChartFile(): Promise<OpenResult> {
         reject(err);
       }
     };
+    input.hidden = true;
+    document.body.appendChild(input);
     input.click();
   });
 }

@@ -5,6 +5,8 @@ import type {
   CollaborationTransport,
 } from "../lib/collaborationRuntime";
 import type { CollaborationConnectionState } from "../lib/collaborationStatus";
+import type { CollaborationInvite } from "../lib/collaborationLink";
+import type { RecentCollaborationSession } from "../lib/collaborationRecents";
 
 export type CollaborationStatus = "idle" | "starting" | "active" | "error";
 
@@ -22,10 +24,14 @@ export interface CollaborationContextValue {
   notice?: string;
   isHost: boolean;
   transport: CollaborationTransport;
+  recentSessions: RecentCollaborationSession[];
   openDialog: () => void;
   closeDialog: () => void;
   startSession: (name: string) => Promise<void>;
   joinSession: (name: string) => Promise<void>;
+  prepareRecentSession: (invite: CollaborationInvite) => void;
+  cancelPendingSession: () => void;
+  forgetRecentSession: (invite: CollaborationInvite) => void;
   leaveSession: () => Promise<void>;
   updateCursor: (cursor: CollaborationCursor | null) => void;
   updateEditingNode: (nodeId: string | null) => void;
@@ -40,5 +46,9 @@ export function useCollaboration(): CollaborationContextValue {
 }
 
 export function defaultCollaborationName(): string {
-  return localStorage.getItem("collaboration-display-name") ?? "";
+  try {
+    return localStorage.getItem("collaboration-display-name") ?? "";
+  } catch {
+    return "";
+  }
 }

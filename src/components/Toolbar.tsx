@@ -72,13 +72,12 @@ export function Toolbar({
 }: ToolbarProps) {
   const title = useOrgChartStore((s) => s.meta.title);
   const isDirty = useOrgChartStore((s) => s.isDirty);
-  const fileHandle = useOrgChartStore((s) => s.fileHandle);
+  const hasFileHandle = useOrgChartStore((s) => Boolean(s.fileHandle));
   const layout = useOrgChartStore((s) => s.layout);
   const setTitle = useOrgChartStore((s) => s.setTitle);
   const loadFile = useOrgChartStore((s) => s.loadFile);
   const loadImportedFile = useOrgChartStore((s) => s.loadImportedFile);
   const toFile = useOrgChartStore((s) => s.toFile);
-  const markSaved = useOrgChartStore((s) => s.markSaved);
   const setLayoutDirection = useOrgChartStore((s) => s.setLayoutDirection);
   const applyAutoLayout = useOrgChartStore((s) => s.applyAutoLayout);
   const applyAutoLayoutForPage = useOrgChartStore((s) => s.applyAutoLayoutForPage);
@@ -103,6 +102,8 @@ export function Toolbar({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [pendingCsv, setPendingCsv] = useState<{ fileName: string; result: CsvImportResult } | null>(null);
@@ -142,30 +143,40 @@ export function Toolbar({
       .slice(0, 8);
   }, [nodes, searchQuery]);
 
-  const handleSave = async () => {
+  const handleSave = async (saveAs = false) => {
+    // Le ref protège aussi deux Ctrl+S déclenchés avant le prochain rendu React.
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     setError(null);
+    setNotice(null);
+    const state = useOrgChartStore.getState();
+    const snapshot = state.captureSaveSnapshot();
     try {
-      const handle = await saveOrgChartFile(toFile(), fileHandle);
-      markSaved(handle);
-      await clearDraft();
+      const handle = await saveOrgChartFile(snapshot.file, saveAs ? undefined : state.fileHandle);
+      if (state.markSaved(handle, snapshot)) {
+        // Le fichier est déjà écrit : un échec du cache ne doit pas annoncer un échec d'enregistrement.
+        await clearDraft().catch((err: unknown) => console.error("Impossible de nettoyer le brouillon local.", err));
+      } else if (useOrgChartStore.getState().documentSession === snapshot.documentSession) {
+        setNotice("Fichier enregistré. Les modifications effectuées pendant l’enregistrement restent à enregistrer.");
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
-      setError("Échec de l'enregistrement.");
+      setError("Échec de l'enregistrement. Vos modifications sont conservées dans l’éditeur.");
       console.error(err);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
-  const handleSaveAs = async () => {
+  const handleLoadExample = () => {
+    if (useOrgChartStore.getState().isDirty && !window.confirm(
+      "Ouvrir l’exemple remplacera votre document et ses modifications non enregistrées. Continuer ?",
+    )) return;
+    loadFile(demoCompany);
     setError(null);
-    try {
-      const handle = await saveOrgChartFile(toFile());
-      markSaved(handle);
-      await clearDraft();
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      setError("Échec de l'enregistrement.");
-      console.error(err);
-    }
+    setNotice(null);
   };
 
   const handleGoToNode = (id: string) => {
@@ -407,9 +418,9 @@ export function Toolbar({
               : "text-zinc-900 hover:bg-zinc-50 focus:border-zinc-200 focus:bg-white"
           }`}
         />
-        <span className={`hidden items-center gap-1.5 whitespace-nowrap text-[10px] font-medium 2xl:flex ${isDirty ? "text-amber-600 dark:text-amber-400" : "text-zinc-400 dark:text-zinc-500"}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${isDirty ? "bg-amber-500" : "bg-emerald-500"}`} />
-          {isDirty ? "À enregistrer" : "Enregistré"}
+        <span role="status" className={`hidden items-center gap-1.5 whitespace-nowrap text-[10px] font-medium md:flex ${isDirty ? "text-amber-600 dark:text-amber-400" : "text-zinc-400 dark:text-zinc-500"}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${isDirty ? "bg-amber-500" : hasFileHandle ? "bg-emerald-500" : "bg-zinc-400"}`} />
+          {saving ? "Enregistrement…" : isDirty ? "À enregistrer" : hasFileHandle ? "Enregistré" : "Aucune modification"}
         </span>
       </div>
       <div className="hidden h-6 w-px bg-zinc-200 dark:bg-zinc-800 sm:block" />
@@ -422,9 +433,9 @@ export function Toolbar({
             <button data-action="open" className={menuItem} onClick={() => { closeMenus(); void handleOpen(); }}><FolderOpen className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Ouvrir</b><small className="text-zinc-400">Fichier OrganiTool</small></span></button>
             <button data-action="import-csv" className={menuItem} onClick={() => { closeMenus(); csvInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Importer Excel / CSV</b><small className="text-zinc-400">Créer depuis une liste locale</small></span></button>
             <button className={menuItem} onClick={() => { closeMenus(); compareInputRef.current?.click(); }}><GitCompareArrows className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Comparer deux versions</b><small className="text-zinc-400">Mesurer les évolutions localement</small></span></button>
-            <button className={menuItem} onClick={() => { closeMenus(); loadFile(demoCompany); }}><Sparkles className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Voir l’exemple</b><small className="text-zinc-400">Société Horizon</small></span></button>
+            <button className={menuItem} onClick={() => { closeMenus(); handleLoadExample(); }}><Sparkles className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Voir l’exemple</b><small className="text-zinc-400">Société Horizon</small></span></button>
             <div className="my-1 h-px bg-zinc-100 dark:bg-zinc-800" />
-            <button className={menuItem} onClick={() => { closeMenus(); void handleSaveAs(); }}><SaveAll className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Enregistrer une copie</b><small className="text-zinc-400">Créer un fichier distinct</small></span></button>
+            <button className={menuItem} disabled={saving} onClick={() => { closeMenus(); void handleSave(true); }}><SaveAll className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Enregistrer une copie</b><small className="text-zinc-400">Créer un fichier distinct</small></span></button>
           </div>
         </details>
 
@@ -541,7 +552,7 @@ export function Toolbar({
             />
           )}
         </button>
-        <button data-action="save" onClick={() => void handleSave()} className={`flex h-9 items-center gap-2 rounded-lg px-3 text-xs font-semibold transition-colors ${isDirty ? "bg-primary-700 text-white hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500" : themeMode === "dark" ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">Enregistrer</span></button>
+        <button data-action="save" aria-label={saving ? "Enregistrement en cours" : "Enregistrer"} aria-busy={saving} disabled={saving} onClick={() => void handleSave()} className={`flex h-9 items-center gap-2 rounded-lg px-3 text-xs font-semibold transition-colors disabled:cursor-wait disabled:opacity-60 ${isDirty ? "bg-primary-700 text-white hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500" : themeMode === "dark" ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">{saving ? "Enregistrement…" : "Enregistrer"}</span></button>
         <button onClick={onExportClick} className="flex h-9 items-center gap-2 rounded-lg bg-primary-800 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-primary-700"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Exporter</span></button>
       </div>
 

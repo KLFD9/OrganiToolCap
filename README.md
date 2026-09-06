@@ -23,7 +23,7 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 
 ## Fonctionnalités
 
-- **Partage en direct** : lien sans compte, pseudonyme, participants visibles, curseurs et sélections colorés, fusion des modifications et reprise locale de session. Les conflits de hiérarchie sont réparés automatiquement : parent unique, anti-cycle et liens fonctionnels conservés.
+- **Partage en direct** : lien sans compte, pseudonyme, participants visibles, curseurs et sélections colorés, fusion des modifications et reprise locale de session. Les cinq derniers liens restent accessibles pendant 30 jours sur l’appareil utilisé et peuvent être oubliés individuellement. Les conflits de hiérarchie sont réparés automatiquement : parent unique, anti-cycle et liens fonctionnels conservés.
 - **Édition** : ajout / duplication / suppression de membres, rattachement par glisser-déposer des liens (anti-cycle, un seul responsable par personne), photos et fiches détaillées (poste, pôle, e-mail), sélection multiple.
 - **Édition rapide au canvas** : sélectionner une carte ou un groupe affiche sa bulle de couleur, duplication, alignement et répartition ; sélectionner un lien affiche directement son type hiérarchique/fonctionnel et le retour au tracé automatique. Le **clic droit** conserve les actions complémentaires ; **tirer la poignée d'une carte dans le vide** crée un subordonné à cet endroit ; **Tab** ajoute un subordonné et **Entrée** un collègue au membre sélectionné (façon Miro/FigJam).
 - **Page de pôle en un geste** : sélectionner un responsable permet de copier sa branche dans une nouvelle page déjà rangée. La page source et ses placements restent intacts ; l'opération complète s'annule en une fois.
@@ -69,7 +69,7 @@ Vite · React · TypeScript · @xyflow/react (canvas) · elkjs (layout, chargé 
 
 L'analyse concurrentielle et le positionnement produit sont documentés dans [`docs/ANALYSE_CONCURRENTIELLE.md`](docs/ANALYSE_CONCURRENTIELLE.md). La décision produit « Web / A4 / grand format » et l'écart WYSIWYG restant sont détaillés dans [`docs/AUDIT_SURFACES_EXPORT.md`](docs/AUDIT_SURFACES_EXPORT.md).
 
-Le relais privé, le serveur TURN et les variables Vercel sont détaillés dans
+La découverte décentralisée, le secours TURN facultatif et les variables Vercel sont détaillés dans
 [`docs/DEPLOIEMENT_COLLABORATION.md`](docs/DEPLOIEMENT_COLLABORATION.md).
 
 ## Architecture

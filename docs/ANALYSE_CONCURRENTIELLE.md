@@ -46,7 +46,7 @@ Notre limite assumée face aux concurrents : pas encore de comptes, d'espaces d'
 | Données 100 % locales | ❌ | ❌ | ❌ | ✅ **unique** |
 | Fonctionne hors-ligne / fichier local | partiel | ❌ | ❌ | ✅ **unique** |
 | Coût | 8 $+/mois/util. | 0–20 $+/mois | 0–12 $/mois | **0** |
-| Collaboration temps réel | ✅ | ✅ | ✅ | ❌ (assumé) |
+| Collaboration temps réel | ✅ | ✅ | ✅ | ✅ (lien sans compte, session temporaire) |
 | Sync SIRH | intégrations | ✅ | ❌ | ❌ (assumé) |
 
 ## 4. Décisions prises à l'issue de l'audit (implémentées)
@@ -77,4 +77,4 @@ Notre limite assumée face aux concurrents : pas encore de comptes, d'espaces d'
 1. **PWA installable** (manifest + service worker) pour renforcer l'usage hors-ligne. Différée en juillet 2026 : compatibilité vite-plugin-pwa / Vite 8 (rolldown) non garantie, et un service worker mal invalidé bloque les mises à jour.
 2. **Photos (images) dans le PDF vectoriel** — les initiales y sont ; les photos nécessitent un découpage circulaire (clip jsPDF) à prototyper.
 
-*Réalisées depuis l'audit initial : replier/déplier les branches, statistiques d'effectifs, PDF nativement vectoriel (ex-n° 5, approche jsPDF natif plutôt que svg2pdf), vue annuaire + export CSV, liens en pointillés / format v2 (ex-n° 1) — voir § 4. La matrice fonctionnelle face à Lucidchart/Organimi est désormais complète, hors collaboration temps réel et sync SIRH (limites assumées du 100 % local).*
+*Réalisées depuis l'audit initial : replier/déplier les branches, statistiques d'effectifs, PDF nativement vectoriel (ex-n° 5, approche jsPDF natif plutôt que svg2pdf), vue annuaire + export CSV, liens en pointillés / format v2 (ex-n° 1) et collaboration temporaire par lien sans compte — voir § 4. La synchronisation SIRH et les espaces cloud persistants restent volontairement hors du périmètre local-first.*

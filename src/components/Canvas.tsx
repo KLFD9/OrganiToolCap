@@ -19,6 +19,7 @@ import {
 } from "@xyflow/react";
 import { Eye, EyeOff } from "lucide-react";
 import { useOrgChartStore } from "../store/useOrgChartStore";
+import { isCanvasShortcutTarget } from "../lib/keyboardShortcuts";
 import { computeInheritedAccentColors, computeLevels, computeNodeHeight, computeNodeWidth } from "../lib/nodeStyle";
 import { computeDepartmentGroups, buildGroupTheme } from "../lib/groups";
 import { computeGeometricStackIds, CARD_WIDTH, CARD_HEIGHT } from "../lib/compactLayout";
@@ -1489,7 +1490,21 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
   );
 
   return (
-    <div ref={ref} className="h-full w-full">
+    <div
+      ref={ref}
+      className="h-full w-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
+      data-editor-canvas
+      role="region"
+      aria-label="Canevas de l’organigramme"
+      tabIndex={0}
+      onPointerDownCapture={(event) => {
+        // Une sélection à la souris donne les raccourcis au canevas, sans
+        // voler le focus aux champs ou aux commandes qu'il contient.
+        if (isCanvasShortcutTarget(event.target)) {
+          event.currentTarget.focus({ preventScroll: true });
+        }
+      }}
+    >
       <ReactFlow
         nodes={rfNodes}
         edges={rfEdges}

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { parseOrgChartFile, FileFormatError } from "./fileIO";
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openOrgChartFile, parseOrgChartFile, FileFormatError } from "./fileIO";
 import { createBlankChart } from "../templates/blank";
 
 describe("parseOrgChartFile", () => {
@@ -42,5 +43,36 @@ describe("parseOrgChartFile", () => {
       "page-2",
     ]);
     expect(new Set(parsed.frames?.map((frame) => frame.id)).size).toBe(4);
+  });
+});
+
+
+describe("openOrgChartFile fallback", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  });
+
+  it("termine proprement une ouverture annulée sans laisser de sélecteur dans le DOM", async () => {
+    vi.stubGlobal("showOpenFilePicker", undefined);
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    const pending = openOrgChartFile();
+    const result = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(input).not.toBeNull();
+    input.dispatchEvent(new Event("cancel"));
+    await result;
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+  });
+
+  it("traite une sélection vide comme une annulation", async () => {
+    vi.stubGlobal("showOpenFilePicker", undefined);
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    const pending = openOrgChartFile();
+    const result = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    document.querySelector<HTMLInputElement>('input[type="file"]')!.dispatchEvent(new Event("change"));
+    await result;
+    expect(document.querySelector('input[type="file"]')).toBeNull();
   });
 });

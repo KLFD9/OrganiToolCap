@@ -13,6 +13,9 @@
   sans transmettre le contenu du champ avant sa synchronisation normale.
 - Modifications synchronisées sur les fiches, liens, pages et éléments de page.
 - Reconnexion et brouillon local après une coupure ou un rechargement.
+- Les cinq dernières sessions peuvent être reprises depuis la fenêtre de
+  partage, sans compte et uniquement sur l’appareil utilisé.
+- Les liens récents expirent après 30 jours et peuvent être oubliés un par un.
 
 ## Fiabilité
 
@@ -61,4 +64,4 @@
 - Ajouter un lien en lecture seule et la révocation des accès.
 - Ajouter les commentaires et leur résolution.
 - Ajouter un historique de versions d’équipe avec restauration.
-- Ajouter un espace d’accueil des sessions récentes, toujours sans compte.
+- Ajouter un résumé des changements depuis la dernière ouverture.

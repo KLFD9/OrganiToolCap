@@ -4,7 +4,9 @@ import {
   Copy,
   Link2,
   LoaderCircle,
+  RotateCcw,
   ShieldCheck,
+  Trash2,
   TriangleAlert,
   Users,
   X,
@@ -61,7 +63,7 @@ export function CollaborationDialog({ themeMode }: CollaborationDialogProps) {
         if (event.target === event.currentTarget) collaboration.closeDialog();
       }}
     >
-      <div className={`w-full max-w-lg rounded-2xl border p-5 shadow-2xl ${cardClass}`}>
+      <div className={`max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border p-5 shadow-2xl ${cardClass}`}>
         <div className="flex items-start justify-between gap-4">
           <div>
             <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-primary-100 text-primary-700 dark:bg-primary-950/70 dark:text-primary-300">
@@ -136,6 +138,83 @@ export function CollaborationDialog({ themeMode }: CollaborationDialogProps) {
                   ? "Rejoindre et synchroniser"
                   : "Créer le lien de partage"}
             </button>
+
+            {collaboration.invitationAvailable && !starting && (
+              <button
+                type="button"
+                onClick={collaboration.cancelPendingSession}
+                className="mt-2 h-9 w-full rounded-xl text-xs font-semibold text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+              >
+                Utiliser une autre session
+              </button>
+            )}
+
+            {!collaboration.invitationAvailable && collaboration.recentSessions.length > 0 && (
+              <section
+                className="mt-5 border-t border-zinc-200 pt-4 dark:border-zinc-800"
+                aria-labelledby="recent-collaboration-title"
+              >
+                <h3
+                  id="recent-collaboration-title"
+                  className="text-xs font-bold text-zinc-700 dark:text-zinc-200"
+                >
+                  Sessions récentes
+                </h3>
+                <p className="mt-1 text-[10px] leading-relaxed text-zinc-400">
+                  Liens conservés uniquement sur cet appareil pendant 30 jours.
+                </p>
+                <div className="mt-3 space-y-2">
+                  {collaboration.recentSessions.map((session) => {
+                    const date = new Intl.DateTimeFormat("fr-FR", {
+                      day: "2-digit",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }).format(session.lastOpenedAt);
+                    return (
+                      <div
+                        key={`${session.invite.roomId}.${session.invite.secret}`}
+                        className="flex items-center gap-1 rounded-xl border border-zinc-200 p-1 dark:border-zinc-800"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (session.displayName) setName(session.displayName);
+                            collaboration.prepareRecentSession(session.invite);
+                          }}
+                          className="group flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:hover:bg-primary-950/30"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-100 text-primary-700 dark:bg-primary-950/70 dark:text-primary-300">
+                            <RotateCcw className="h-4 w-4" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-semibold">
+                              {session.title}
+                            </span>
+                            <span className="mt-0.5 block text-[10px] text-zinc-400">
+                              {date}
+                              {session.displayName ? ` · ${session.displayName}` : ""}
+                            </span>
+                          </span>
+                          <span className="text-[10px] font-bold text-primary-700 dark:text-primary-300">
+                            Reprendre
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => collaboration.forgetRecentSession(session.invite)}
+                          aria-label={`Oublier la session ${session.title}`}
+                          title="Oublier ce lien sur cet appareil"
+                          className="rounded-lg p-2 text-zinc-400 hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
           </>
         )}
 

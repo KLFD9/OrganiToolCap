@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { CARD_HEIGHT, CARD_WIDTH } from "../lib/compactLayout";
 import { useOrgChartStore } from "../store/useOrgChartStore";
+import { ORG_CHART_VERSION, type OrgChartFile } from "../types/orgchart";
 import {
   computeChromeOffsets,
   buildFlowPdfImage,
@@ -46,6 +47,8 @@ interface ExportDialogProps {
 export function ExportDialog({ open, onClose, getViewportElement, themeMode = "light" }: ExportDialogProps) {
   const meta = useOrgChartStore((s) => s.meta);
   const theme = useOrgChartStore((s) => s.theme);
+  const templateId = useOrgChartStore((s) => s.templateId);
+  const layout = useOrgChartStore((s) => s.layout);
   const selectedNodeIds = useOrgChartStore((s) => s.selectedNodeIds);
   const selectNodes = useOrgChartStore((s) => s.selectNodes);
   const pageGuideVisible = useOrgChartStore((s) => s.pageGuide);
@@ -84,7 +87,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
   // Un frame supprimé pendant que le dialogue est fermé : repli sur « toutes »
   if (scope !== "all" && !frames.some((f) => f.id === scope)) setScope("all");
   const [pdfVector, setPdfVector] = useState(true);
-  const [includeEditableSource, setIncludeEditableSource] = useState(true);
+  const [includeEditableSource, setIncludeEditableSource] = useState(false);
   const [transparentBg, setTransparentBg] = useState(false);
   const [webResolution, setWebResolution] = useState<"standard" | "high">("high");
   
@@ -294,6 +297,22 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
   };
 
   const run = async (kind: "pdf" | "preview" | "png" | "svg" | "clipboard" | "web-preview" | "web-zip") => {
+    // Même version que les paramètres de rendu de cette invocation : une
+    // modification collaborative reçue pendant la génération ne doit pas
+    // remplacer la source jointe par une version différente du PDF visible.
+    const sourceSnapshot: OrgChartFile | undefined = includeEditableSource && (kind === "pdf" || kind === "preview")
+      ? structuredClone({
+          format: "orgchart" as const,
+          version: ORG_CHART_VERSION,
+          meta,
+          templateId,
+          theme,
+          nodes: storeNodes,
+          edges: storeEdges,
+          layout,
+          ...(frames.length > 0 ? { frames } : {}),
+        })
+      : undefined;
     const el = getViewportElement();
     if (!el) {
       setError("Le canevas n'est pas prêt.");
@@ -426,9 +445,16 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
         }
         if (!pdfDocument) throw new Error("Le PDF n'a pas pu être construit.");
         let pdfBlob = pdfDocument.output("blob");
-        if (includeEditableSource) {
+        if (sourceSnapshot) {
+          // Le mode avec photos capture le DOM vivant. Si un collègue a
+          // modifié le document entre-temps, ne pas livrer une pièce jointe
+          // qui pourrait contredire les pages capturées.
+          if (capturesDom && JSON.stringify(useOrgChartStore.getState().toFile()) !== JSON.stringify(sourceSnapshot)) {
+            setError("Le document a changé pendant la capture. Relancez l’aperçu pour obtenir une copie de travail cohérente.");
+            return;
+          }
           const { attachOrgChartSource } = await import("../lib/pdfRoundTrip");
-          pdfBlob = await attachOrgChartSource(pdfBlob, useOrgChartStore.getState().toFile());
+          pdfBlob = await attachOrgChartSource(pdfBlob, sourceSnapshot);
           filename = filename.replace(/\.pdf$/i, "-modifiable.pdf");
         }
         if (kind === "preview") {
@@ -704,8 +730,8 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                     className={checkboxClass}
                   />
                   <span>
-                    <span className="flex items-center gap-1.5"><b>PDF modifiable dans OrganiTool</b>{includeEditableSource && <span className="rounded-full bg-primary-200 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-primary-800 dark:bg-primary-800 dark:text-primary-100">Source intégrée</span>}</span>
-                    <span className="mt-1 block leading-relaxed">À conserver pour continuer les modifications : le PDF réouvrira ce document exactement. Désactivez-le uniquement pour une diffusion externe.</span>
+                    <span className="flex items-center gap-1.5"><b>Joindre une copie de travail modifiable</b>{includeEditableSource && <span className="rounded-full bg-primary-200 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-primary-800 dark:bg-primary-800 dark:text-primary-100">Document complet</span>}</span>
+                    <span className="mt-1 block leading-relaxed">Ajoute le document complet en pièce jointe : toutes les pages, les branches repliées et les coordonnées ou photos masquées restent accessibles au destinataire, même si vous n’exportez qu’une page. Réservez cette option aux personnes autorisées à recevoir toutes ces données.</span>
                   </span>
                 </label>
               </div>
