@@ -49,6 +49,8 @@ Le chaînon manquant du WYSIWYG : aujourd'hui titre/logos/footer sont dessinés 
 
 **Placement livré après la phase 2** : `page.placement` est un champ optionnel additif. Son absence ou `fit` conserve le **fit-contain centré** historique ; `exact` projette les coordonnées de la frame vers la feuille à l'échelle confort. Les nouvelles pages utilisent `exact`. Le contrôle pré-export signale une carte partiellement hors feuille avant qu'elle ne soit coupée.
 
+**Fiabilisation du 25 novembre 2026.** Les dispositions arbre, compacte et grille tiennent compte du contenu visible des cartes. Le rangement d’une page et la création d’une page de pôle abandonnent le résultat devenu obsolète si le document change pendant le calcul.
+
 ## Phase 3 — Confort de conception (LIVRÉE, sauf presets)
 
 - ✅ **Guides magnétiques** (smart guides) : aimantation aux bords/axes des cartes voisines **et aux marges/bords/centres des pages**, traits violets (`lib/smartGuides.ts`, testé). Sélections multiples : glisser libre (pas d'aimantation).

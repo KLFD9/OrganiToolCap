@@ -1,3 +1,4 @@
+import { localImageSource } from "../lib/localImage";
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { resolveDisplay, type OrgNode, type OrgTheme } from "../types/orgchart";
@@ -73,7 +74,8 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
     ...(inheritedAccentColor ? { accentColor: inheritedAccentColor } : {}),
   });
   const display = resolveDisplay(theme);
-  const { name, role, department, email, phone, avatarUrl } = orgNode.data;
+  const { name, role, department, email, phone } = orgNode.data;
+  const avatarUrl = localImageSource(orgNode.data.avatarUrl);
 
   const isGlass = theme.nodeStyle === "glass";
   const isFlat = theme.nodeStyle === "flat";
@@ -91,7 +93,7 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
 
   // Ombres portées de style Awwwards
   const shadowStyle = selected
-    ? "0 0 0 2px var(--color-primary-500), 0 0 0 5px rgba(109, 74, 174, 0.18), 0 20px 40px -10px rgba(0, 0, 0, 0.18)"
+    ? "0 0 0 2px #fff, 0 0 0 5px #472F74, 0 20px 40px -10px rgba(0, 0, 0, 0.18)"
     : outOfPage
     ? "0 0 0 2px rgba(245, 158, 11, 0.75), 0 8px 30px -10px rgba(0, 0, 0, 0.06)"
     : isNeon

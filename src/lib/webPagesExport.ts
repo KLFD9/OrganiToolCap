@@ -4,6 +4,7 @@ import { captureFlow } from "./pdfExport";
 export interface WebPageImage {
   name: string;
   nodes: Node[];
+  edgeIds?: string[];
 }
 
 export interface WebPagesExportOptions {
@@ -47,6 +48,7 @@ export async function exportWebPagesZip(
     const { page, index } = exportable[i];
     const capture = await captureFlow(viewportEl, page.nodes, "png", options.scale, {
       transparent: options.transparent,
+      edgeIds: page.edgeIds,
     });
     zip.file(webPagePngFilename(page.name, index, pages.length), capture.dataUrl.split(",")[1], {
       base64: true,

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import {
   Check,
@@ -14,8 +14,10 @@ import {
   SlidersHorizontal,
   Trash,
   X,
+  Network,
 } from "lucide-react";
 import { useOrgChartStore } from "../store/useOrgChartStore";
+import { directionRoots } from "../lib/hierarchy";
 import { frameRectPx, nodesBounds } from "../lib/frames";
 
 /** Navigation compacte : des pages à scanner rapidement, pas une galerie. */
@@ -38,6 +40,9 @@ const ENTITY_COLORS = [
 export function PageRail({ themeMode = "light", onClose, onConfigure }: PageRailProps) {
   const frames = useOrgChartStore((s) => s.frames);
   const nodes = useOrgChartStore((s) => s.nodes);
+  const edges = useOrgChartStore((s) => s.edges);
+  const candidates = useMemo(() => directionRoots(nodes, edges), [nodes, edges]);
+  const prepareDirectionPages = useOrgChartStore((s) => s.prepareDirectionPages);
   const addFrame = useOrgChartStore((s) => s.addFrame);
   const updateFrame = useOrgChartStore((s) => s.updateFrame);
   const deleteFrame = useOrgChartStore((s) => s.deleteFrame);
@@ -52,6 +57,39 @@ export function PageRail({ themeMode = "light", onClose, onConfigure }: PageRail
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const directionDialog = useRef<HTMLDialogElement>(null);
+  const previewRequest = useRef(0);
+  const [directionPreview, setDirectionPreview] = useState<Awaited<ReturnType<typeof prepareDirectionPages>> | null>(null);
+  const [selectedDirections, setSelectedDirections] = useState<string[]>([]);
+  const [directionError, setDirectionError] = useState("");
+  const directionCount = selectedDirections.length;
+
+  const handleDirectionPreview = async () => {
+    const request = ++previewRequest.current;
+    setDirectionPreview(null);
+    setDirectionError("");
+    setSelectedDirections([]);
+    directionDialog.current?.showModal();
+    try {
+      const preview = await prepareDirectionPages(candidates.map((candidate) => candidate.id));
+      if (request !== previewRequest.current || !directionDialog.current?.open) return;
+      setDirectionPreview(preview);
+      setSelectedDirections(preview.teams.filter((team) => team.fits).map((team) => team.id));
+    } catch {
+      if (request === previewRequest.current) setDirectionError("Impossible de préparer les pages.");
+    }
+  };
+
+  const applyDirectionPages = () => {
+    const added = directionPreview?.apply(selectedDirections);
+    if (!added?.length) {
+      setDirectionError("Le document a changé. Fermez cette fenêtre et relancez la préparation.");
+      return;
+    }
+    directionDialog.current?.close();
+    requestAnimationFrame(() => jumpTo(added[0]));
+  };
+
   const dark = themeMode === "dark";
   const reduceMotion =
     typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -103,6 +141,45 @@ export function PageRail({ themeMode = "light", onClose, onConfigure }: PageRail
         )}
       </div>
 
+      {candidates.length > 0 && (
+        <div className="px-2 pt-2">
+          <button type="button" onClick={() => void handleDirectionPreview()} className={`${iconButton} flex min-h-9 w-full items-center gap-2 px-2 text-left text-xs font-semibold`}>
+            <Network aria-hidden="true" className="size-4" />
+            Une page par direction
+          </button>
+        </div>
+      )}
+
+      <dialog ref={directionDialog} onClose={() => { previewRequest.current += 1; }} aria-labelledby="direction-pages-title"
+        className="m-auto max-h-[85vh] w-[min(27rem,calc(100%_-_2rem))] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-4 text-zinc-900 shadow-xl backdrop:bg-black/50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
+        <h2 id="direction-pages-title" className="text-base font-semibold">Une page par direction</h2>
+        {!directionPreview && !directionError && <p role="status" className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">Préparation des pages…</p>}
+        {directionError && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{directionError}</p>}
+        {directionPreview && (
+          <>
+            <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">Chaque équipe est copiée dans une page indépendante.</p>
+            {directionPreview.overviewBlocked && <p role="alert" className="mt-2 text-sm text-amber-700 dark:text-amber-300">L’organigramme source dépasse le format de page actuel. Créez ou configurez ses pages avant de générer ce lot.</p>}
+            <div className="mt-3 divide-y divide-zinc-200 dark:divide-zinc-700">
+              {directionPreview.teams.map((team) => (
+                <label key={team.id} className="flex min-h-11 items-center gap-2 py-1.5 text-sm">
+                  <input type="checkbox" disabled={!team.fits} checked={selectedDirections.includes(team.id)}
+                    onChange={(event) => setSelectedDirections((selected) => event.target.checked ? [...selected, team.id] : selected.filter((id) => id !== team.id))}
+                    className="size-4 shrink-0 accent-primary-600" />
+                  <span>{team.name} <span className="text-xs text-zinc-500 dark:text-zinc-400">· {team.count} cartes{team.fits ? "" : " · Dépasse le format"}</span></span>
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => directionDialog.current?.close()} className={`${iconButton} min-h-9 px-3 text-sm`}>Fermer</button>
+          <button type="button" disabled={directionCount === 0 || directionPreview?.overviewBlocked || Boolean(directionError)} onClick={applyDirectionPages}
+            className="min-h-9 rounded-lg bg-primary-700 px-3 text-sm font-semibold text-white hover:bg-primary-600 focus-visible:outline-2 focus-visible:outline-primary-500 disabled:opacity-40">
+            Créer {directionCount || "les"} page{directionCount === 1 ? "" : "s"}
+          </button>
+        </div>
+      </dialog>
+
       {frames.length === 0 ? (
         <div className="flex flex-1 flex-col p-3">
           <button type="button" onClick={() => fitBounds(nodesBounds(nodes) ?? { x: 0, y: 0, width: 800, height: 560 }, { duration: reduceMotion ? 0 : 300, padding: 0.2 })} className={`flex items-center gap-2.5 rounded-lg border px-3 py-3 text-left text-xs font-semibold transition-colors ${dark ? "border-zinc-800 text-zinc-200 hover:bg-zinc-900" : "border-zinc-200 text-zinc-700 hover:bg-zinc-50"}`}><Layers className="h-4 w-4 text-primary-500" />Page 1</button>
@@ -117,13 +194,16 @@ export function PageRail({ themeMode = "light", onClose, onConfigure }: PageRail
               const menuOpen = frame.id === openMenuId;
               const marker = frame.color ?? (dark ? "#71717A" : "#A1A1AA");
               return (
-                <div key={frame.id} className={`group relative flex min-h-10 items-center gap-2 rounded-lg border px-2 py-1 transition-colors ${isSelected ? dark ? "border-primary-500/60 bg-primary-950/30" : "border-primary-400/70 bg-primary-50/70" : dark ? "border-transparent hover:bg-zinc-900" : "border-transparent hover:bg-zinc-100/80"}`}>
+                <div key={frame.id} className={`group relative flex min-h-10 items-center gap-2 rounded-lg border px-2 py-1 transition-colors ${isSelected ? dark ? "border-primary-400 bg-primary-950/60" : "border-primary-700 bg-primary-50" : dark ? "border-transparent hover:bg-zinc-900" : "border-transparent hover:bg-zinc-100/80"}`}>
                   <button type="button" onClick={() => jumpTo(frame.id)} onDoubleClick={() => { setDraft(frame.name); setRenamingId(frame.id); }} aria-current={isSelected ? "page" : undefined} title={`Aller à « ${frame.name} »`} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white/60 dark:ring-zinc-950" style={{ backgroundColor: marker }} aria-hidden="true" />
                     {renamingId === frame.id ? (
                       <input autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={() => commitRename(frame.id)} onKeyDown={(event) => { if (event.key === "Enter") commitRename(frame.id); else if (event.key === "Escape") setRenamingId(null); }} onClick={(event) => event.stopPropagation()} aria-label="Nom de la page" className={`min-w-0 flex-1 rounded border bg-transparent px-1 py-0.5 text-xs font-semibold outline-none ${dark ? "border-primary-400 text-zinc-100" : "border-primary-500 text-zinc-800"}`} />
                     ) : <span className={`truncate text-xs font-semibold ${dark ? "text-zinc-200" : "text-zinc-700"}`}>{frame.name}</span>}
                   </button>
+                  {isSelected && onConfigure && (
+                    <button type="button" aria-label="Régler le format de la page" className={`${iconButton} min-h-9 px-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200`} onClick={onConfigure}>Format</button>
+                  )}
                   <button type="button" onClick={() => setOpenMenuId(menuOpen ? null : frame.id)} aria-expanded={menuOpen} aria-label={`Actions de la page ${frame.name}`} title="Actions de la page" className={`${iconButton} ${menuOpen || isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><MoreHorizontal className="h-4 w-4" /></button>
                   {menuOpen && (
                     <div role="menu" className={`absolute right-1 top-10 z-30 w-52 rounded-xl border p-1.5 shadow-xl ${menuSurface}`}>

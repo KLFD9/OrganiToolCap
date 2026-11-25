@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ChangeReviewDialog } from "./ChangeReviewDialog";
+import { applyPeopleUpdate, planPeopleUpdate, type PeopleUpdatePlan } from "../lib/peopleUpdate";
+import { useEffect, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import {
   FilePlus2,
@@ -18,7 +20,6 @@ import {
   Save,
   SaveAll,
   Download,
-  Search,
   Frame,
   ChevronDown,
   SlidersHorizontal,
@@ -26,18 +27,21 @@ import {
   GitCompareArrows,
   Share2,
 } from "lucide-react";
-import { useOrgChartStore } from "../store/useOrgChartStore";
+import { hasSameDocument, useOrgChartStore } from "../store/useOrgChartStore";
 import { openOrgChartFile, parseOrgChartFile, saveOrgChartFile, FileFormatError } from "../lib/fileIO";
 import { importPeopleCsv, CsvFormatError, type CsvImportResult } from "../lib/csvImport";
 import type { WorkbookSheet } from "../lib/xlsxImport";
 import type { OrgChartDiff } from "../lib/orgChartDiff";
 import { availableAreaForSetup, DEFAULT_PAGE } from "../lib/readability";
 import { demoCompany } from "../templates/demoCompany";
-import { clearDraft } from "../lib/db";
 import { CsvImportDialog } from "./CsvImportDialog";
 import { SpreadsheetImportDialog } from "./SpreadsheetImportDialog";
 import { OrgChartDiffDialog } from "./OrgChartDiffDialog";
+import { resolveDisplay, type OrgChartFile } from "../types/orgchart";
 import { useCollaboration } from "../collaboration/CollaborationContext";
+import { ChartSearch } from "./ChartSearch";
+import type { ChartSearchResult } from "../lib/chartSearch";
+import { frameRectPx } from "../lib/frames";
 import { collaborationToolbarLabel } from "../lib/collaborationStatus";
 
 interface ToolbarProps {
@@ -72,7 +76,6 @@ export function Toolbar({
 }: ToolbarProps) {
   const title = useOrgChartStore((s) => s.meta.title);
   const isDirty = useOrgChartStore((s) => s.isDirty);
-  const fileHandle = useOrgChartStore((s) => s.fileHandle);
   const layout = useOrgChartStore((s) => s.layout);
   const setTitle = useOrgChartStore((s) => s.setTitle);
   const loadFile = useOrgChartStore((s) => s.loadFile);
@@ -98,17 +101,17 @@ export function Toolbar({
     collaboration.participants.length,
   );
 
-  const { fitView, getNode, setCenter } = useReactFlow();
+  const { fitBounds, fitView, getNode, setCenter } = useReactFlow();
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [pendingCsv, setPendingCsv] = useState<{ fileName: string; result: CsvImportResult } | null>(null);
-  const [pendingWorkbook, setPendingWorkbook] = useState<{ fileName: string; sheets: WorkbookSheet[] } | null>(null);
+  const [pendingWorkbook, setPendingWorkbook] = useState<{ fileName: string; sheets: WorkbookSheet[]; snapshot?: ReturnType<typeof useOrgChartStore.getState> } | null>(null);
   const [diffResult, setDiffResult] = useState<{ referenceName: string; diff: OrgChartDiff } | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<{ fileName: string; snapshot: ReturnType<typeof useOrgChartStore.getState>; file: OrgChartFile; plan: PeopleUpdatePlan } | null>(null);
+  const updateInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
   const compareInputRef = useRef<HTMLInputElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -132,52 +135,51 @@ export function Toolbar({
     };
   }, []);
 
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    return nodes
-      .filter((n) =>
-        [n.data.name, n.data.role, n.data.department].some((field) => field?.toLowerCase().includes(q))
-      )
-      .slice(0, 8);
-  }, [nodes, searchQuery]);
-
-  const handleSave = async () => {
+  const saveInProgress = useRef(false);
+  const handleSave = async (saveAs = false) => {
+    if (saveInProgress.current) return;
+    saveInProgress.current = true;
     setError(null);
     try {
-      const handle = await saveOrgChartFile(toFile(), fileHandle);
-      markSaved(handle);
-      await clearDraft();
+      const snapshot = useOrgChartStore.getState();
+      const handle = await saveOrgChartFile(snapshot.toFile(), saveAs ? undefined : snapshot.fileHandle);
+      markSaved(handle, snapshot);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setError("Échec de l'enregistrement.");
       console.error(err);
+    } finally {
+      saveInProgress.current = false;
     }
   };
 
-  const handleSaveAs = async () => {
-    setError(null);
-    try {
-      const handle = await saveOrgChartFile(toFile());
-      markSaved(handle);
-      await clearDraft();
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      setError("Échec de l'enregistrement.");
-      console.error(err);
-    }
+  const showAll = () => {
+    closeMenus();
+    useOrgChartStore.getState().setTeamView(null);
+    requestAnimationFrame(() => fitView({ duration: motionDuration(300), padding: 0.2 }));
   };
 
-  const handleGoToNode = (id: string) => {
-    selectNode(id);
-    setSearchOpen(false);
-    setSearchQuery("");
+  const handleSearchSelect = (result: ChartSearchResult) => {
+    if (directoryOpen) onToggleDirectory();
+    if (result.kind === "page") {
+      const { frames, selectFrame } = useOrgChartStore.getState();
+      const frame = frames.find((candidate) => candidate.id === result.id);
+      selectFrame(frame?.id ?? null);
+      requestAnimationFrame(() => {
+        const options = { duration: motionDuration(350), padding: 0.15 };
+        if (frame) void fitBounds(frameRectPx(frame), options);
+        else void fitView(options);
+      });
+      return;
+    }
+
+    selectNode(result.id);
     requestAnimationFrame(() => {
-      const node = getNode(id);
+      const node = getNode(result.id);
       if (!node) return;
       const width = node.measured?.width ?? node.width ?? 240;
       const height = node.measured?.height ?? node.height ?? 110;
-      setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+      void setCenter(node.position.x + width / 2, node.position.y + height / 2, {
         zoom: 1.2,
         duration: motionDuration(400),
       });
@@ -194,7 +196,6 @@ export function Toolbar({
       const result = await openOrgChartFile();
       if (result.kind === "orgchart") {
         loadFile(result.file, result.handle);
-        await clearDraft();
         return;
       }
 
@@ -202,7 +203,6 @@ export function Toolbar({
         const { importOrgChartPdf } = await import("../lib/pdfRoundTrip");
         const file = await importOrgChartPdf(result.data);
         loadFile(file);
-        await clearDraft();
         const pages = file.frames?.length ?? 1;
         setNotice(`Organigramme restauré depuis le PDF · ${file.nodes.length} carte${file.nodes.length > 1 ? "s" : ""}, ${pages} page${pages > 1 ? "s" : ""}.`);
         return;
@@ -213,13 +213,12 @@ export function Toolbar({
       const imported = await importPptxFile(result.data);
       if (imported.kind === "orgchart") {
         loadFile(imported.file);
-        await clearDraft();
         return;
       }
 
       // Personnes extraites d'un SmartArt : thème courant + rangement automatique
       const current = toFile();
-      loadFile({
+      loadImportedFile({
         ...current,
         meta: {
           ...current.meta,
@@ -228,6 +227,7 @@ export function Toolbar({
         },
         nodes: imported.nodes,
         edges: imported.edges,
+        frames: undefined,
       });
       await applyAutoLayout();
       requestAnimationFrame(() => fitView({ duration: motionDuration(300), padding: 0.2 }));
@@ -247,10 +247,19 @@ export function Toolbar({
     }
   };
 
-  const handleImportPeople = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const reviewPeopleUpdate = (fileName: string, result: CsvImportResult, snapshot: ReturnType<typeof useOrgChartStore.getState>) => {
+    if (!hasSameDocument(snapshot, useOrgChartStore.getState())) {
+      setError("Le document a changé. Rouvrez le fichier pour recalculer les écarts.");
+      return;
+    }
+    setPendingUpdate({ fileName, snapshot, file: snapshot.toFile(), plan: planPeopleUpdate(snapshot, result) });
+  };
+
+  const handleImportPeople = async (e: React.ChangeEvent<HTMLInputElement>, update = false) => {
     const f = e.target.files?.[0];
     e.target.value = "";
     if (!f) return;
+    const snapshot = update ? useOrgChartStore.getState() : undefined;
     setError(null);
     setNotice(null);
     try {
@@ -258,11 +267,13 @@ export function Toolbar({
         const { readPeopleWorkbook } = await import("../lib/xlsxImport");
         const sheets = await readPeopleWorkbook(f);
         if (sheets.length === 0) throw new CsvFormatError("Le classeur Excel ne contient aucune feuille.");
-        setPendingWorkbook({ fileName: f.name, sheets });
+        setPendingWorkbook({ fileName: f.name, sheets, snapshot });
         return;
       }
       const text = await f.text();
-      setPendingCsv({ fileName: f.name, result: importPeopleCsv(text) });
+      const result = importPeopleCsv(text);
+      if (snapshot) reviewPeopleUpdate(f.name, result, snapshot);
+      else setPendingCsv({ fileName: f.name, result });
     } catch (err) {
       setError(err instanceof CsvFormatError ? err.message : "Impossible d’importer ce fichier Excel ou CSV.");
       console.error(err);
@@ -310,7 +321,8 @@ export function Toolbar({
           pendingCsv.result.nodes,
           pendingCsv.result.edges,
           current.layout,
-          area
+          area,
+          resolveDisplay(current.theme)
         );
         importedNodes = best.nodes;
         importedLayout = { ...current.layout, ...best.layout };
@@ -387,7 +399,7 @@ export function Toolbar({
   }`;
 
   return (
-    <div ref={toolbarRef} className={`relative z-20 flex h-14 w-full shrink-0 items-center gap-3 border-b px-3 transition-colors ${
+    <div ref={toolbarRef} className={`relative z-20 flex h-14 w-full shrink-0 items-center gap-1 border-b px-2 transition-colors sm:gap-3 sm:px-3 ${
         themeMode === "dark"
           ? "border-zinc-800 bg-[#111113] text-text-dark"
           : "border-zinc-200/80 bg-white text-text-light"
@@ -408,8 +420,8 @@ export function Toolbar({
           }`}
         />
         <span className={`hidden items-center gap-1.5 whitespace-nowrap text-[10px] font-medium 2xl:flex ${isDirty ? "text-amber-600 dark:text-amber-400" : "text-zinc-400 dark:text-zinc-500"}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${isDirty ? "bg-amber-500" : "bg-emerald-500"}`} />
-          {isDirty ? "À enregistrer" : "Enregistré"}
+          <span className={`h-1.5 w-1.5 rounded-full ${isDirty ? "bg-amber-500" : "bg-zinc-400"}`} />
+          {isDirty ? "À enregistrer" : "Aucune modification"}
         </span>
       </div>
       <div className="hidden h-6 w-px bg-zinc-200 dark:bg-zinc-800 sm:block" />
@@ -421,10 +433,11 @@ export function Toolbar({
             <button className={menuItem} onClick={() => { closeMenus(); onNewClick(); }}><FilePlus2 className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Nouveau</b><small className="text-zinc-400">Créer un autre organigramme</small></span></button>
             <button data-action="open" className={menuItem} onClick={() => { closeMenus(); void handleOpen(); }}><FolderOpen className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Ouvrir</b><small className="text-zinc-400">Fichier OrganiTool</small></span></button>
             <button data-action="import-csv" className={menuItem} onClick={() => { closeMenus(); csvInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Importer Excel / CSV</b><small className="text-zinc-400">Créer depuis une liste locale</small></span></button>
-            <button className={menuItem} onClick={() => { closeMenus(); compareInputRef.current?.click(); }}><GitCompareArrows className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Comparer deux versions</b><small className="text-zinc-400">Mesurer les évolutions localement</small></span></button>
-            <button className={menuItem} onClick={() => { closeMenus(); loadFile(demoCompany); }}><Sparkles className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Voir l’exemple</b><small className="text-zinc-400">Société Horizon</small></span></button>
+            <button type="button" className={menuItem} onClick={() => { closeMenus(); updateInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Mettre à jour depuis Excel / CSV</span></button>
+        <button className={menuItem} onClick={() => { closeMenus(); compareInputRef.current?.click(); }}><GitCompareArrows className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Comparer deux versions</b><small className="text-zinc-400">Mesurer les évolutions localement</small></span></button>
+            <button className={menuItem} onClick={() => { closeMenus(); if (!useOrgChartStore.getState().isDirty || window.confirm("Remplacer le document actuel par l’exemple ? Les modifications non enregistrées seront perdues.")) loadFile(demoCompany); }}><Sparkles className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Voir l’exemple</b><small className="text-zinc-400">Société Horizon</small></span></button>
             <div className="my-1 h-px bg-zinc-100 dark:bg-zinc-800" />
-            <button className={menuItem} onClick={() => { closeMenus(); void handleSaveAs(); }}><SaveAll className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Enregistrer une copie</b><small className="text-zinc-400">Créer un fichier distinct</small></span></button>
+            <button className={menuItem} onClick={() => { closeMenus(); void handleSave(true); }}><SaveAll className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Enregistrer une copie</b><small className="text-zinc-400">Créer un fichier distinct</small></span></button>
           </div>
         </details>
 
@@ -442,7 +455,7 @@ export function Toolbar({
           <div className={`${menuPanel} left-0`}>
             <button className={menuItem} aria-pressed={pageGuide} onClick={togglePageGuide}><Frame className="h-4 w-4 text-zinc-400" /><span className="flex-1"><b className="block font-semibold">Cadre de page</b><small className="text-zinc-400">Visualiser la zone imprimable</small></span><span className={`h-2 w-2 rounded-full ${pageGuide ? "bg-primary-500" : "bg-zinc-300 dark:bg-zinc-700"}`} /></button>
             <button className={menuItem} aria-pressed={showGroups} onClick={onToggleGroups}><Boxes className="h-4 w-4 text-zinc-400" /><span className="flex-1"><b className="block font-semibold">Blocs de pôles</b><small className="text-zinc-400">Regrouper visuellement les équipes</small></span><span className={`h-2 w-2 rounded-full ${showGroups ? "bg-primary-500" : "bg-zinc-300 dark:bg-zinc-700"}`} /></button>
-            <button className={menuItem} onClick={() => { closeMenus(); fitView({ duration: motionDuration(300), padding: 0.2 }); }}><Maximize className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Tout afficher</b><small className="text-zinc-400">Recentrer l’organigramme</small></span></button>
+            <button className={menuItem} onClick={showAll}><Maximize className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Tout afficher</b><small className="text-zinc-400">Recentrer l’organigramme</small></span></button>
             <button className={menuItem} onClick={() => { closeMenus(); onTogglePresentation(); }}><Presentation className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Mode présentation</b><small className="text-zinc-400">Masquer l’interface</small></span></button>
           </div>
         </details>
@@ -457,9 +470,10 @@ export function Toolbar({
         <div className={`${menuPanel} left-0 grid w-72 grid-cols-2 gap-1`}>
           <button data-action="open" className={menuItem} onClick={() => { closeMenus(); void handleOpen(); }}><FolderOpen className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Ouvrir</span></button>
           <button data-action="import-csv" className={menuItem} onClick={() => { closeMenus(); csvInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Excel / CSV</span></button>
-          <button className={menuItem} onClick={() => { closeMenus(); compareInputRef.current?.click(); }}><GitCompareArrows className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Comparer</span></button>
+          <button type="button" className={menuItem} onClick={() => { closeMenus(); updateInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Mettre à jour depuis Excel / CSV</span></button>
+        <button className={menuItem} onClick={() => { closeMenus(); compareInputRef.current?.click(); }}><GitCompareArrows className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Comparer</span></button>
           <button disabled={busy} className={menuItem} onClick={() => { closeMenus(); void handleAutoLayout(); }}><Wand2 className="h-4 w-4 text-primary-500" /><span className="font-semibold">Réorganiser</span></button>
-          <button className={menuItem} onClick={() => { closeMenus(); fitView({ duration: motionDuration(300), padding: 0.2 }); }}><Maximize className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Tout afficher</span></button>
+          <button className={menuItem} onClick={showAll}><Maximize className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Tout afficher</span></button>
           <button className={menuItem} onClick={() => { closeMenus(); onTogglePresentation(); }}><Presentation className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Présenter</span></button>
           <button className={menuItem} onClick={() => { closeMenus(); onNewClick(); }}><FilePlus2 className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Nouveau</span></button>
           <button disabled={!canUndo} className={menuItem} onClick={() => { closeMenus(); undo(); }}><Undo2 className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Annuler</span></button>
@@ -467,7 +481,8 @@ export function Toolbar({
         </div>
       </details>
 
-      <input ref={csvInputRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/tab-separated-values" className="hidden" onChange={handleImportPeople} />
+      <input ref={csvInputRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/tab-separated-values" className="hidden" onChange={(event) => void handleImportPeople(event)} />
+      <input ref={updateInputRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(event) => void handleImportPeople(event, true)} />
       <input ref={compareInputRef} type="file" accept=".json,.orgchart.json,application/json" className="hidden" onChange={handleCompareFile} />
 
       <div className="mx-auto flex shrink-0 rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-900" role="group" aria-label="Changer de vue">
@@ -476,17 +491,11 @@ export function Toolbar({
       </div>
 
       <div className="ml-auto flex items-center gap-1">
-        <div className="relative hidden md:block">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-          <input type="search" value={searchQuery} onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }} onFocus={() => setSearchOpen(true)} onBlur={() => setTimeout(() => setSearchOpen(false), 200)} placeholder="Rechercher…" className={`h-9 w-28 rounded-lg border pl-9 pr-3 text-xs focus:outline-none lg:w-36 xl:w-40 ${themeMode === "dark" ? "border-zinc-800 bg-zinc-900 text-zinc-200" : "border-zinc-200 bg-zinc-50 text-zinc-700"}`} />
-          {searchOpen && searchQuery.trim() && <div className={`${menuPanel} right-0`}>
-            {searchResults.length === 0 ? <div className="px-3 py-2 text-xs text-zinc-400">Aucun résultat</div> : searchResults.map((n) => <button key={n.id} onMouseDown={(e) => e.preventDefault()} onClick={() => handleGoToNode(n.id)} className={menuItem}><span><b className="block font-semibold">{n.data.name || "Sans nom"}</b><small className="text-zinc-400">{[n.data.role, n.data.department].filter(Boolean).join(" · ")}</small></span></button>)}
-          </div>}
-        </div>
+        <ChartSearch onSelect={handleSearchSelect} />
         <button aria-label="Annuler" title="Annuler (Ctrl+Z)" onClick={undo} disabled={!canUndo} className={`${iconButton} hidden lg:flex`}><Undo2 className="h-4 w-4" /></button>
         <button aria-label="Rétablir" title="Rétablir (Ctrl+Maj+Z)" onClick={redo} disabled={!canRedo} className={`${iconButton} hidden lg:flex`}><Redo2 className="h-4 w-4" /></button>
         <button aria-label="Changer de thème" title="Mode clair / sombre" onClick={onToggleTheme} className={`${iconButton} hidden sm:flex`}>{themeMode === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
-        <div className="mx-1 h-6 w-px bg-zinc-200 dark:bg-zinc-800" />
+        <div className="mx-1 hidden h-6 w-px bg-zinc-200 sm:block dark:bg-zinc-800" />
         <button
           onClick={collaboration.openDialog}
           aria-label={
@@ -507,7 +516,7 @@ export function Toolbar({
               ? "Connexion interrompue · votre travail reste local et sera resynchronisé automatiquement"
               : undefined
           }
-          className={`relative flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+          className={`relative flex h-9 items-center gap-2 rounded-lg border px-2 text-xs font-semibold transition-colors sm:px-3 ${
             collaboration.status === "active"
               ? collaboration.connectionState === "online"
                 ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
@@ -541,8 +550,8 @@ export function Toolbar({
             />
           )}
         </button>
-        <button data-action="save" onClick={() => void handleSave()} className={`flex h-9 items-center gap-2 rounded-lg px-3 text-xs font-semibold transition-colors ${isDirty ? "bg-primary-700 text-white hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500" : themeMode === "dark" ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">Enregistrer</span></button>
-        <button onClick={onExportClick} className="flex h-9 items-center gap-2 rounded-lg bg-primary-800 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-primary-700"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Exporter</span></button>
+        <button data-action="save" aria-label="Enregistrer" onClick={() => void handleSave()} className={`flex h-9 items-center gap-2 rounded-lg px-2 text-xs font-semibold transition-colors sm:px-3 ${isDirty ? "bg-primary-700 text-white hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500" : themeMode === "dark" ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">Enregistrer</span></button>
+        <button data-action="export" onClick={onExportClick} aria-label="Exporter" className="flex h-9 items-center gap-2 rounded-lg bg-primary-800 px-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-primary-700 sm:px-3"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Exporter</span></button>
       </div>
 
       {(error || notice) && <div role="status" className={`absolute left-1/2 top-[calc(100%+8px)] z-50 -translate-x-1/2 rounded-lg border px-4 py-2 text-xs shadow-lg ${error ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300" : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"}`}>{error ?? notice}</div>}
@@ -565,10 +574,55 @@ export function Toolbar({
           themeMode={themeMode}
           onCancel={() => setPendingWorkbook(null)}
           onConfirm={(result) => {
-            setPendingCsv({ fileName: pendingWorkbook.fileName, result });
+            if (pendingWorkbook.snapshot) reviewPeopleUpdate(pendingWorkbook.fileName, result, pendingWorkbook.snapshot);
+            else setPendingCsv({ fileName: pendingWorkbook.fileName, result });
             setPendingWorkbook(null);
           }}
         />
+      )}
+      {pendingUpdate && (
+        <ChangeReviewDialog
+          title="Vérifier la mise à jour"
+          applyLabel="Appliquer les changements"
+          groups={[
+            { title: "Changements", rows: pendingUpdate.plan.updates.map((row) => ({
+              id: row.id,
+              label: row.label,
+              detail: row.changes.map(({ label, before, after }) => <span key={label} className="block">{label} · {before || "—"} → {after}</span>),
+            })) },
+            { title: "Nouvelles cartes", initiallySelected: false, rows: pendingUpdate.plan.arrivals.map((row) => ({ id: row.id, label: row.label, detail: row.manager ? `Responsable · ${row.manager.label}` : undefined })) },
+          ]}
+          onCancel={() => setPendingUpdate(null)}
+          onApply={(ids) => {
+            const { snapshot, file, plan } = pendingUpdate;
+            const result = applyPeopleUpdate(file, plan, ids);
+            if (snapshot.applyPeopleChanges(snapshot, result)) {
+              const arrivals = plan.arrivals.filter((row) => ids.has(row.id)).length;
+              setNotice(result.skipped.length
+                ? `Mise à jour appliquée. Rattachements à vérifier : ${result.skipped.join(", ")}.`
+                : arrivals && snapshot.frames.length
+                  ? `Mise à jour appliquée. ${arrivals} arrivée(s) à placer sur les pages.`
+                  : "Mise à jour appliquée.");
+              if (arrivals) requestAnimationFrame(() => fitView({ duration: motionDuration(300), padding: 0.2 }));
+            } else {
+              setError("Le document a changé. Rouvrez le fichier pour recalculer les écarts.");
+            }
+            setPendingUpdate(null);
+          }}
+        >
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">{pendingUpdate.fileName} · Les fiches sont rapprochées par e-mail unique. Les cellules vides conservent les valeurs actuelles.</p>
+          {pendingUpdate.plan.missing.length > 0 && (
+            <details><summary className="cursor-pointer text-sm font-medium">Absents de la liste · {pendingUpdate.plan.missing.length} conservés</summary>
+              <ul className="mt-2 list-inside list-disc text-sm">{pendingUpdate.plan.missing.map((name, index) => <li key={index}>{name}</li>)}</ul>
+            </details>
+          )}
+          {pendingUpdate.plan.warnings.length > 0 && (
+            <details><summary className="cursor-pointer text-sm font-medium">À vérifier · {pendingUpdate.plan.warnings.length}</summary>
+              <ul className="mt-2 list-inside list-disc text-sm">{pendingUpdate.plan.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+            </details>
+          )}
+          {!pendingUpdate.plan.updates.length && !pendingUpdate.plan.arrivals.length && <p className="text-sm">Aucun changement applicable.</p>}
+        </ChangeReviewDialog>
       )}
       {diffResult && (
         <OrgChartDiffDialog

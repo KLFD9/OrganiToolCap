@@ -5,8 +5,9 @@ import { Toolbar } from "./components/Toolbar";
 import { Canvas } from "./components/Canvas";
 import { Inspector } from "./components/Inspector";
 import { ExportDialog } from "./components/ExportDialog";
-import { useOrgChartStore } from "./store/useOrgChartStore";
-import { saveDraft, loadDraft } from "./lib/db";
+import { hasSameDocument, useOrgChartStore } from "./store/useOrgChartStore";
+import { clearDraft, saveDraft, loadDraft } from "./lib/db";
+import { isHierarchyEdge } from "./types/orgchart";
 import { computeHiddenNodeIds } from "./lib/hierarchy";
 import { TemplatePicker } from "./components/TemplatePicker";
 import { Directory } from "./components/Directory";
@@ -22,6 +23,7 @@ function App() {
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [resumeNotice, setResumeNotice] = useState<string | null>(null);
   const [draftHydrated, setDraftHydrated] = useState(false);
+  const draftHydratedRef = useRef(false);
   const [inspectorOpen, setInspectorOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 1280);
   const [pageRailOpen, setPageRailOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 1180);
   const [compactWorkspace, setCompactWorkspace] = useState(() => typeof window !== "undefined" && window.innerWidth < 1280);
@@ -79,9 +81,10 @@ function App() {
   // brouillon de confort : le fichier .orgchart.json demeure la source de vérité.
   useEffect(() => {
     let active = true;
+    const initialState = useOrgChartStore.getState();
     loadDraft()
       .then((draft) => {
-        if (!active || !draft) return;
+        if (!active || !draft || !hasSameDocument(initialState, useOrgChartStore.getState())) return;
         loadFile(prepareDraftForResume(draft.data));
         useOrgChartStore.setState({ isDirty: true });
         setResumeNotice(`Dernier travail repris · ${new Date(draft.savedAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`);
@@ -90,7 +93,10 @@ function App() {
         // Un brouillon IndexedDB illisible ne doit jamais bloquer l'éditeur.
       })
       .finally(() => {
-        if (active) setDraftHydrated(true);
+        if (active) {
+          draftHydratedRef.current = true;
+          setDraftHydrated(true);
+        }
       });
     return () => {
       active = false;
@@ -109,16 +115,17 @@ function App() {
   useEffect(() => {
     let timer: number | undefined;
     const unsubscribe = useOrgChartStore.subscribe((state, previous) => {
-      const documentChanged =
-        state.meta !== previous.meta ||
-        state.theme !== previous.theme ||
-        state.nodes !== previous.nodes ||
-        state.edges !== previous.edges ||
-        state.layout !== previous.layout ||
-        state.frames !== previous.frames;
-      if (!state.isDirty || !documentChanged) return;
+      const documentChanged = !hasSameDocument(state, previous);
+      if (!documentChanged && state.isDirty === previous.isDirty) return;
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => void saveDraft(state.toFile()), AUTOSAVE_DEBOUNCE_MS);
+
+      if (!state.isDirty) {
+        if (draftHydratedRef.current) void clearDraft().catch(() => {});
+        return;
+      }
+      timer = window.setTimeout(() => {
+        void saveDraft(useOrgChartStore.getState().toFile()).catch(() => {});
+      }, AUTOSAVE_DEBOUNCE_MS);
     });
     return () => {
       unsubscribe();
@@ -141,6 +148,7 @@ function App() {
   // Raccourcis clavier
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || exportOpen) return;
       const mod = e.ctrlKey || e.metaKey;
       const target = e.target as HTMLElement | null;
       const isEditable =
@@ -175,14 +183,14 @@ function App() {
         return;
       }
 
-      if (mod && e.key.toLowerCase() === "z") {
+      if (!isEditable && mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
         return;
       }
 
-      if (mod && e.key.toLowerCase() === "y") {
+      if (!isEditable && mod && e.key.toLowerCase() === "y") {
         e.preventDefault();
         redo();
         return;
@@ -212,7 +220,7 @@ function App() {
       // Ajout rapide façon Miro/FigJam : Tab = subordonné, Entrée = collègue.
       // Uniquement quand le focus est sur le canvas (jamais sur la toolbar ou
       // un champ), pour préserver la navigation clavier standard.
-      if (!isEditable && !mod && selectedNodeIds.length === 1 && (e.key === "Tab" || e.key === "Enter")) {
+      if (!isEditable && !mod && !e.shiftKey && !e.altKey && selectedNodeIds.length === 1 && (e.key === "Tab" || e.key === "Enter")) {
         if (focusInCanvas) {
           e.preventDefault();
           const id = selectedNodeIds[0];
@@ -220,7 +228,7 @@ function App() {
             addNode(id);
           } else {
             // Collègue : même responsable hiérarchique que le membre sélectionné (racine si aucun)
-            addNode(edges.find((ed) => ed.kind !== "dotted" && ed.target === id)?.source);
+            addNode(edges.find((ed) => isHierarchyEdge(ed) && ed.target === id)?.source);
           }
           return;
         }
@@ -251,15 +259,27 @@ function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, selectedNodeIds, deleteNodes, nodes, setNodePositions, presentationMode, directoryOpen, addNode, duplicateNode, edges]);
+  }, [undo, redo, selectedNodeIds, deleteNodes, nodes, setNodePositions, presentationMode, directoryOpen, addNode, duplicateNode, edges, exportOpen]);
 
   const handleNew = (choice: string) => {
+    if (useOrgChartStore.getState().isDirty &&
+        !window.confirm("Remplacer le document actuel ? Les modifications non enregistrées seront perdues.")) return;
     setTemplatePickerOpen(false);
     if (choice === "blank") {
       loadFile(createEmptyChart("glass-cap"));
     } else {
       loadFile(createBlankChart(choice));
     }
+  };
+
+  const openProperties = (selector: string) => {
+    if (compactWorkspace) setPageRailOpen(false);
+    setInspectorOpen(true);
+    requestAnimationFrame(() => {
+      const field = document.querySelector<HTMLElement>(`#properties-panel ${selector}`);
+      field?.focus();
+      if (field instanceof HTMLInputElement && selector.includes("name")) field.select();
+    });
   };
 
   const getViewportElement = () =>
@@ -314,6 +334,7 @@ function App() {
           {/* Left Sidebar (PageRail) */}
           {!presentationMode && !directoryOpen && (
             <aside
+              inert={!pageRailOpen}
               className={`${compactWorkspace ? "absolute inset-y-0 left-0 z-30 shadow-2xl" : "shrink-0"} border-r transition-all duration-300 ease-in-out h-full overflow-hidden ${
                 pageRailOpen ? "w-64 opacity-100" : "w-0 opacity-0 border-r-transparent"
               } ${
@@ -326,14 +347,15 @@ function App() {
                 <PageRail
                   themeMode={themeMode}
                   onClose={() => setPageRailOpen(false)}
-                  onConfigure={() => setInspectorOpen(true)}
+                  onConfigure={() => openProperties('select[aria-label="Format PDF"]')}
                 />
               </div>
             </aside>
           )}
 
           <div className="relative min-w-0 flex-1 h-full">
-            <Canvas ref={canvasRef} themeMode={themeMode} showGroups={showGroups} />
+            <Canvas ref={canvasRef} themeMode={themeMode} showGroups={showGroups} dockSelection={compactWorkspace}
+              onEditSelection={(field) => openProperties(`[data-org-node-${field}-input]`)} />
 
             {!draftHydrated && !directoryOpen && !presentationMode && (
               <div className="pointer-events-none absolute inset-0 z-[6] flex items-center justify-center">
@@ -346,8 +368,15 @@ function App() {
                 <div className={`pointer-events-auto w-full max-w-sm rounded-2xl border p-6 text-center shadow-xl backdrop-blur-md ${themeMode === "dark" ? "border-zinc-800 bg-zinc-950/90" : "border-zinc-200 bg-white/95"}`}>
                   <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary-100 text-xl text-primary-700 dark:bg-primary-950/60 dark:text-primary-300">+</div>
                   <h2 className="text-sm font-bold">Commencez votre organigramme</h2>
-                  <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">Ajoutez la première personne. Vous pourrez ensuite créer son équipe avec Tab ou par glisser-déposer.</p>
-                  <button onClick={() => addNode()} className="mt-5 w-full rounded-xl bg-primary-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2">Ajouter la première personne</button>
+                  <button onClick={() => {
+                    setInspectorOpen(true);
+                    addNode();
+                    requestAnimationFrame(() => {
+                      const field = document.querySelector<HTMLInputElement>("#properties-panel [data-org-node-name-input]");
+                      field?.focus();
+                      field?.select();
+                    });
+                  }} className="mt-5 w-full rounded-xl bg-primary-700 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2">Ajouter la première personne</button>
                   <div className="mt-3 flex justify-center gap-4 text-[11px] font-semibold">
                     <button onClick={() => document.querySelector<HTMLButtonElement>("[data-action='import-csv']")?.click()} className="text-zinc-500 hover:text-primary-700 dark:hover:text-primary-300">Importer Excel / CSV</button>
                     <button onClick={() => document.querySelector<HTMLButtonElement>("[data-action='open']")?.click()} className="text-zinc-500 hover:text-primary-700 dark:hover:text-primary-300">Ouvrir un fichier</button>
@@ -407,6 +436,9 @@ function App() {
             {!presentationMode && (
               <button
                 onClick={() => setInspectorOpen((open) => !open)}
+                id="properties-toggle"
+                aria-expanded={inspectorOpen}
+                aria-controls="properties-panel"
                 title={inspectorOpen ? "Masquer le panneau d'inspection" : "Afficher le panneau d'inspection"}
                 className={`absolute right-4 top-4 z-10 flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium shadow-sm transition-all duration-200 hover:scale-102 active:scale-98 ${
                   themeMode === "dark"
@@ -414,7 +446,7 @@ function App() {
                     : "border-border-light bg-panel-bg-light/95 text-text-light hover:bg-zinc-50"
                 }`}
               >
-                <span>{inspectorOpen ? "Propriétés" : "Propriétés"}</span>
+                <span>Propriétés</span>
                 <svg
                   className={`h-3 w-3 transition-transform duration-300 ${inspectorOpen ? "" : "rotate-180"}`}
                   fill="none"
@@ -448,7 +480,9 @@ function App() {
           {/* Inspector Panel */}
           {!presentationMode && (
             <aside
-              className={`${compactWorkspace ? "absolute inset-y-0 right-0 z-30 shadow-2xl" : "shrink-0"} border-l transition-all duration-300 ease-in-out h-full overflow-hidden ${
+              id="properties-panel"
+              inert={!inspectorOpen}
+              className={`${compactWorkspace ? "absolute inset-y-0 right-0 z-30 shadow-2xl" : "shrink-0 motion-safe:transition-[width,opacity] motion-safe:duration-200"} h-full max-w-full overflow-hidden border-l ${
                 inspectorOpen ? "w-80 opacity-100" : "w-0 opacity-0 border-l-transparent"
               } ${
                 themeMode === "dark"
@@ -458,14 +492,17 @@ function App() {
             >
               {compactWorkspace && inspectorOpen && (
                 <button
-                  onClick={() => setInspectorOpen(false)}
+                  onClick={() => {
+                    setInspectorOpen(false);
+                    document.getElementById("properties-toggle")?.focus();
+                  }}
                   aria-label="Fermer le panneau de propriétés"
-                  className="absolute right-2 top-2 z-40 flex h-8 w-8 items-center justify-center rounded-lg text-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                  className="absolute right-1 top-1 z-40 flex h-10 w-10 items-center justify-center rounded-lg text-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
                 >
                   ×
                 </button>
               )}
-              <div className="w-80 h-full">
+              <div className="h-full w-[min(calc(100vw-1px),19.9375rem)]">
                 <Inspector themeMode={themeMode} />
               </div>
             </aside>
@@ -475,7 +512,14 @@ function App() {
         {/* Export Dialog */}
         <ExportDialog
           open={exportOpen}
-          onClose={() => setExportOpen(false)}
+          onClose={() => {
+            setExportOpen(false);
+            requestAnimationFrame(() => {
+              if (document.activeElement === document.body) {
+                document.querySelector<HTMLButtonElement>("[data-action='export']")?.focus();
+              }
+            });
+          }}
           getViewportElement={getViewportElement}
           themeMode={themeMode}
         />

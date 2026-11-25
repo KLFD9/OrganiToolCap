@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { localImageSource } from "../lib/localImage";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useOrgChartStore } from "../store/useOrgChartStore";
 import {
   isHierarchyEdge,
@@ -25,10 +26,8 @@ import {
   X,
   Settings,
   Palette,
-  Layout,
   Users,
   Briefcase,
-  GitFork,
   Trash,
   RotateCcw,
   FileText,
@@ -63,121 +62,100 @@ function fileToDataUrl(file: File): Promise<string> {
 }
 
 function imageAspect(url: string | undefined): Promise<number> {
-  if (!url) return Promise.resolve(1);
+  const source = localImageSource(url);
+  if (!source) return Promise.resolve(1);
   return new Promise((resolve) => {
     const image = new window.Image();
     image.onload = () =>
       resolve(image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1);
     image.onerror = () => resolve(1);
-    image.src = url;
+    image.src = source;
   });
 }
 
-// Composant d'importation de logo Awwwards
-function LogoPicker({
+const panelClass = "flex h-full min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto px-4 pt-12 pb-4 custom-scrollbar xl:pt-4";
+const fieldLabel = "text-xs font-medium text-zinc-700 dark:text-zinc-300";
+const actionClass = "inline-flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-center text-xs font-medium text-zinc-700 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-primary-500 disabled:cursor-default disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800";
+
+function InspectorSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="group/section border-t border-zinc-200 dark:border-zinc-800">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-zinc-100 dark:hover:bg-zinc-800/70 [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-zinc-500 group-open/section:rotate-180" />
+      </summary>
+      <div className="space-y-3 px-1 pt-1 pb-3">{children}</div>
+    </details>
+  );
+}
+
+function ImagePicker({
   label,
   value,
   onChange,
-  themeMode,
-  removable = true,
+  photo = false,
+  inherited = false,
+  onRestore,
 }: {
   label: string;
   value?: string;
   onChange: (dataUrl: string | undefined) => void;
-  themeMode: "light" | "dark";
-  removable?: boolean;
+  photo?: boolean;
+  inherited?: boolean;
+  onRestore?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    onChange(await fileToDataUrl(file));
-    e.target.value = "";
-  };
+  const source = localImageSource(value);
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-        {label}
-      </span>
-      <div className="flex items-center gap-3">
-        {value ? (
-          <div className="relative group h-11 w-11 shrink-0 rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-center p-1">
-            <img src={value} alt="" className="h-full w-full object-contain" />
-            {removable && (
-              <button
-                type="button"
-                onClick={() => onChange(undefined)}
-                aria-label={`Retirer ${label.toLowerCase()}`}
-                title="Retirer le logo"
-                className="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-white text-[10px] font-semibold cursor-pointer"
-              >
-                Retirer
-              </button>
-            )}
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            aria-label={`Importer ${label.toLowerCase()}`}
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-dashed text-xs transition-all cursor-pointer ${
-              themeMode === "dark"
-                ? "border-zinc-800 bg-zinc-900/40 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400"
-                : "border-zinc-200 bg-zinc-50/40 text-zinc-400 hover:border-zinc-300 hover:text-zinc-600"
-            }`}
-          >
-            <Plus className="h-4.5 w-4.5 text-zinc-400 dark:text-zinc-500" />
-          </button>
-        )}
-        <div className="flex flex-col items-start gap-1">
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors cursor-pointer ${
-              themeMode === "dark"
-                ? "border-zinc-800 bg-zinc-900/40 text-zinc-300 hover:bg-zinc-800"
-                : "border-zinc-200 bg-zinc-50/60 text-zinc-600 hover:bg-zinc-100"
-            }`}
-          >
-            {value ? "Modifier" : "Importer"}
-          </button>
-          <span className="text-[9px] text-zinc-400 dark:text-zinc-500">PNG, WebP ou SVG</span>
-        </div>
-        <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={handleChange} />
+    <div className="grid min-w-0 grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-2.5">
+      <div className={`grid size-10 place-items-center overflow-hidden border border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 ${photo ? "rounded-full" : "rounded-lg"}`}>
+        {source ? <img src={source} alt="" className={`h-full w-full ${photo ? "object-cover" : "object-contain p-1"}`} /> : <Camera aria-hidden="true" className="size-4" />}
       </div>
+      <div className="min-w-0 space-y-1">
+        <div className={fieldLabel}>{label}{inherited && <span className="ml-1 text-zinc-500 dark:text-zinc-400">· Document</span>}</div>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => inputRef.current?.click()} aria-label={`${value ? "Remplacer" : "Importer"} — ${label}`} className={actionClass}>
+            {value ? "Remplacer" : "Importer"}
+          </button>
+          {onRestore ? (
+            <button type="button" onClick={onRestore} aria-label={`Reprendre le logo du document — ${label}`} className={actionClass}>Reprendre</button>
+          ) : value && !inherited ? (
+            <button type="button" onClick={() => onChange(undefined)} aria-label={`Retirer — ${label}`} className={actionClass}>Retirer</button>
+          ) : null}
+        </div>
+      </div>
+      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={async (event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file) onChange(await fileToDataUrl(file));
+      }} />
     </div>
   );
 }
 
-// Wrapper haut de gamme pour les sélecteurs de couleur HTML
 function ColorInput({
+  label = "Choisir une couleur",
+  showValue = true,
   value,
   onChange,
   themeMode,
 }: {
+  label?: string;
+  showValue?: boolean;
   value: string;
   onChange: (color: string) => void;
   themeMode: "light" | "dark";
 }) {
   return (
     <div
-      className={`flex items-center gap-2.5 rounded-xl border px-3 py-1.5 transition-colors ${
+      className={`relative flex min-h-9 min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 focus-within:outline-2 focus-within:outline-primary-500 ${
         themeMode === "dark" ? "border-zinc-800 bg-zinc-900/30" : "border-zinc-200 bg-zinc-50/30"
       }`}
     >
-      <div className="relative h-6 w-6 shrink-0 rounded-full border border-black/10 dark:border-white/10 shadow-sm overflow-hidden" style={{ backgroundColor: value }}>
-        <input
-          type="color"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="absolute inset-0 opacity-0 cursor-pointer scale-150"
-        />
-      </div>
-      <span className="font-mono text-xs uppercase tracking-wide text-zinc-700 dark:text-zinc-300">
-        {value}
-      </span>
+      {showValue && <span className="size-5 shrink-0 rounded-full border border-black/10 dark:border-white/10" style={{ backgroundColor: value }} />}
+      <span className="truncate text-xs text-zinc-700 dark:text-zinc-200">{showValue ? value.toUpperCase() : label}</span>
+      <input type="color" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
     </div>
   );
 }
@@ -194,20 +172,22 @@ function DisplayToggle({
 }) {
   return (
     <button
+      type="button"
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-3 py-1.5 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer group"
+      className="flex w-full items-center justify-between gap-3 min-h-10 rounded-md px-1 text-left text-sm text-zinc-700 dark:text-zinc-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-primary-500 group"
     >
       <span>{label}</span>
       <span
-        className={`relative h-4.5 w-8 shrink-0 rounded-full transition-colors duration-200 ${
+        aria-hidden="true"
+        className={`relative h-5 w-9 shrink-0 rounded-full motion-safe:transition-colors ${
           checked ? "bg-primary-600" : "bg-zinc-300 dark:bg-zinc-700 group-hover:bg-zinc-400 dark:group-hover:bg-zinc-600"
         }`}
       >
         <span
-          className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-            checked ? "translate-x-4" : "translate-x-0.5"
+          className={`absolute left-0.5 top-0.5 size-4 rounded-full bg-white shadow-sm motion-safe:transition-transform ${
+            checked ? "translate-x-4" : "translate-x-0"
           }`}
         />
       </span>
@@ -249,9 +229,9 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
   const setFooter = useOrgChartStore((s) => s.setFooter);
   const resetChromeLayout = useOrgChartStore((s) => s.resetChromeLayout);
   const addFrameElement = useOrgChartStore((s) => s.addFrameElement);
+  const pageFieldId = useId();
   const pageElementInputRef = useRef<HTMLInputElement>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   const selected = selectedNodeIds.length === 1 ? nodes.find((n) => n.id === selectedNodeIds[0]) : undefined;
@@ -270,7 +250,6 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
     ? edges.find((e) => isHierarchyEdge(e) && e.target === selected.id)
     : undefined;
 
-  const stats = computeOrgStats(nodes, edges);
   const display = resolveDisplay(theme);
   const setDisplay = (patch: Partial<OrgDisplayOptions>) =>
     setTheme({ display: { ...theme.display, ...patch } });
@@ -290,22 +269,13 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
       )
     : [];
 
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!selected) return;
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const dataUrl = await fileToDataUrl(file);
-    updateNodeData(selected.id, { avatarUrl: dataUrl });
-    e.target.value = "";
-  };
-
-  const inputClass = `w-full rounded-xl border px-3 py-2 text-xs transition-all focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 dark:focus:ring-primary-400/20 dark:focus:border-primary-400 ${
+  const inputClass = `min-w-0 w-full rounded-lg border px-2.5 py-2 text-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 dark:focus:ring-primary-400/20 dark:focus:border-primary-400 ${
     themeMode === "dark"
       ? "border-zinc-800 bg-zinc-900/60 text-zinc-100 placeholder-zinc-500 focus:bg-zinc-950"
       : "border-zinc-200 bg-zinc-50/50 text-zinc-800 placeholder-zinc-400 focus:bg-white"
   }`;
 
-  const selectClass = `w-full rounded-xl border px-3 py-2 text-xs transition-all focus:outline-none appearance-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 dark:focus:ring-primary-400/20 dark:focus:border-primary-400 ${
+  const selectClass = `min-w-0 w-full rounded-lg border px-2.5 py-2 text-sm transition-all focus:outline-none appearance-none pr-8 focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 dark:focus:ring-primary-400/20 dark:focus:border-primary-400 ${
     themeMode === "dark"
       ? "border-zinc-800 bg-zinc-900/60 text-zinc-100"
       : "border-zinc-200 bg-zinc-50/50 text-zinc-800"
@@ -315,9 +285,6 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
   const selectedFrame = selectedFrameId ? frames.find((f) => f.id === selectedFrameId) : undefined;
   if (selectedFrame) {
     const frame = selectedFrame;
-    const cardBg = themeMode === "dark" ? "border-zinc-800/80 bg-zinc-900/10" : "border-zinc-200 bg-zinc-50/20";
-    const headerBorder = "flex items-center gap-2 pb-2 border-b border-zinc-100 dark:border-zinc-900/50";
-    const headerTitle = "text-[10px] font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300";
     const index = frames.findIndex((f) => f.id === frame.id);
 
     const setPageOption = (patch: Partial<PageSetup>) => updateFrame(frame.id, { page: { ...frame.page, ...patch } });
@@ -350,340 +317,90 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
         },
       });
     };
-    const effectiveTitle = frame.meta?.title ?? meta.title;
-    const effectiveSubtitle = frame.meta?.subtitle ?? meta.subtitle ?? "";
-
-    const segment = (active: boolean) =>
-      `flex-1 rounded-md py-1.5 text-xs font-medium transition-all duration-150 text-center cursor-pointer ${
-        active
-          ? themeMode === "dark"
-            ? "bg-zinc-800 text-zinc-100 shadow-sm font-semibold"
-            : "bg-white text-zinc-800 shadow-sm font-semibold"
-          : themeMode === "dark"
-          ? "text-zinc-400 hover:text-zinc-200"
-          : "text-zinc-500 hover:text-zinc-800"
-      }`;
-
-    const segmentGroup = `flex flex-1 rounded-lg p-0.5 ${
-      themeMode === "dark" ? "bg-zinc-950 border border-zinc-800/60" : "bg-zinc-100 border border-zinc-200/60"
-    }`;
-
     return (
-      <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 custom-scrollbar">
-        <SelectionContextHeader
-          icon={<FileText className="h-4 w-4" />}
-          title={frame.name}
-          description={`Page ${index + 1} sur ${frames.length} · ${frame.page.format.toUpperCase()} ${frame.page.orientation === "landscape" ? "paysage" : "portrait"}`}
-        />
+      <div key={frame.id} className={panelClass}>
+        <SelectionContextHeader icon={<FileText className="size-4" />} title={frame.name || `Page ${index + 1}`} description={`Page ${index + 1} sur ${frames.length}`} />
 
-        <div className={`rounded-xl border p-4.5 space-y-4 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Briefcase className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Nom de la page</h3>
-          </div>
-          <input
-            type="text"
-            value={frame.name}
-            onChange={(e) => updateFrame(frame.id, { name: e.target.value })}
-            className={inputClass}
-          />
-          <p className="text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-            Ce nom sert au navigateur de pages et n’est pas imprimé.
-          </p>
-        </div>
-
-        <div className={`rounded-xl border p-4.5 space-y-3 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Plus className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Éléments libres</h3>
-          </div>
-          <p className="text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-            Ajoutez autant de logos, photos ou annotations que nécessaire à cette page uniquement. Ils suivent la feuille et partent dans les exports.
-          </p>
-          <div className="flex gap-2">
-            <button type="button" onClick={() => addFrameElement(frame.id, { type: "text", value: "Double-cliquez pour modifier", x: frame.page.margin, y: frame.page.margin + 24, width: 80, height: 14, fontSize: 12, color: "#27272A" })} className="flex-1 cursor-pointer rounded-lg border border-primary-200 px-2 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-primary-800 dark:text-primary-200 dark:hover:bg-primary-950/30">+ Texte</button>
-            <button type="button" onClick={() => pageElementInputRef.current?.click()} className="flex-1 cursor-pointer rounded-lg border border-primary-200 px-2 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-primary-800 dark:text-primary-200 dark:hover:bg-primary-950/30">+ Logo / image</button>
-            <input ref={pageElementInputRef} type="file" accept="image/*" className="hidden" onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; addFrameElement(frame.id, { type: "image", value: await fileToDataUrl(file), x: frame.page.margin, y: frame.page.margin + 24, width: 36, height: 22 }); event.target.value = ""; }} />
-          </div>
-          {frame.elements?.length ? <p className="text-[10px] text-zinc-400">{frame.elements.length} élément{frame.elements.length > 1 ? "s" : ""} sur cette page.</p> : null}
-        </div>
-
-        <div className={`rounded-xl border p-4.5 space-y-4 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Briefcase className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Logos de cette page</h3>
-          </div>
-
-          <div className="flex flex-col gap-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                  {frame.meta?.logoUrl !== undefined ? "Logo propre à la page" : "Logo principal hérité du document"}
-                </span>
-                {frame.meta?.logoUrl !== undefined && (
-                  <button
-                    type="button"
-                    onClick={() => void setPageLogo("logoUrl", "logo", undefined)}
-                    className="cursor-pointer text-[10px] text-primary-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-primary-300"
-                  >
-                    Reprendre le document
-                  </button>
-                )}
-              </div>
-              <LogoPicker
-                label="Logo principal"
-                value={frame.meta?.logoUrl ?? theme.logoUrl}
-                onChange={(url) => void setPageLogo("logoUrl", "logo", url)}
-                themeMode={themeMode}
-                removable={frame.meta?.logoUrl !== undefined}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-                  {frame.meta?.secondaryLogoUrl !== undefined ? "Logo propre à la page" : "Logo secondaire hérité du document"}
-                </span>
-                {frame.meta?.secondaryLogoUrl !== undefined && (
-                  <button
-                    type="button"
-                    onClick={() => void setPageLogo("secondaryLogoUrl", "secondaryLogo", undefined)}
-                    className="cursor-pointer text-[10px] text-primary-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-primary-300"
-                  >
-                    Reprendre le document
-                  </button>
-                )}
-              </div>
-              <LogoPicker
-                label="Logo secondaire"
-                value={frame.meta?.secondaryLogoUrl ?? theme.secondaryLogoUrl}
-                onChange={(url) => void setPageLogo("secondaryLogoUrl", "secondaryLogo", url)}
-                themeMode={themeMode}
-                removable={frame.meta?.secondaryLogoUrl !== undefined}
-              />
-            </div>
-          </div>
-
-          <p className="text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-            Un remplacement conserve le gabarit du logo précédent. Sélectionnez ensuite le logo sur la feuille
-            pour le déplacer ou le redimensionner.
-          </p>
-        </div>
-
-        <div className={`rounded-xl border p-4.5 space-y-4 ${cardBg}`}>
-          <div className={headerBorder}>
-            <FileText className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Textes affichés sur la page</h3>
-          </div>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              <span>Titre</span>
-              {frame.meta?.title !== undefined && (
-                <button
-                  type="button"
-                  onClick={() => setPageText("title", undefined)}
-                  className="cursor-pointer normal-case tracking-normal text-primary-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-primary-300"
-                >
-                  Reprendre le document
-                </button>
-              )}
-            </span>
-            <input
-              type="text"
-              value={effectiveTitle}
-              placeholder="Titre de cette page"
-              onChange={(event) => setPageText("title", event.target.value)}
-              className={inputClass}
-            />
+        <div className="space-y-3">
+          <label className="grid gap-1">
+            <span className={fieldLabel}>Nom dans le navigateur</span>
+            <input value={frame.name} onChange={(event) => updateFrame(frame.id, { name: event.target.value })} className={inputClass} />
           </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              <span>Sous-titre</span>
-              {frame.meta?.subtitle !== undefined && (
-                <button
-                  type="button"
-                  onClick={() => setPageText("subtitle", undefined)}
-                  className="cursor-pointer normal-case tracking-normal text-primary-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-primary-300"
-                >
-                  Reprendre le document
-                </button>
-              )}
-            </span>
-            <input
-              type="text"
-              value={effectiveSubtitle}
-              placeholder="Ajouter un sous-titre à cette page"
-              onChange={(event) => setPageText("subtitle", event.target.value)}
-              className={inputClass}
-            />
-          </label>
-
-          <p className="text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-            Ces textes sont propres à cette page. Videz un champ pour le masquer, ou reprenez le texte du document.
-            Sur la feuille, sélectionnez ensuite le texte pour le déplacer, le redimensionner ou le mettre en forme.
-          </p>
+          {(["title", "subtitle"] as const).map((key) => {
+            const label = key === "title" ? "Titre sur la page" : "Sous-titre sur la page";
+            const fieldId = `${pageFieldId}-${key}`;
+            const custom = frame.meta?.[key] !== undefined;
+            const value = frame.meta?.[key] ?? meta[key] ?? "";
+            return (
+              <div key={key} className="grid gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <label htmlFor={fieldId} className={fieldLabel}>{label}</label>
+                  {custom && (
+                    <button type="button" onClick={() => setPageText(key, undefined)} aria-label={`Reprendre le texte du document — ${label}`} className="min-h-8 rounded text-xs font-medium text-primary-700 hover:underline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300">
+                      Reprendre
+                    </button>
+                  )}
+                </div>
+                <input id={fieldId} value={value} placeholder={custom ? "Masqué" : "Aucun texte"} onChange={(event) => setPageText(key, event.target.value)} className={inputClass} />
+              </div>
+            );
+          })}
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className={actionClass} onClick={() => addFrameElement(frame.id, { type: "text", value: "Nouveau texte", x: frame.page.margin, y: frame.page.margin + 24, width: 80, height: 14, fontSize: 12, color: "#27272A" })}><Plus aria-hidden="true" className="size-3.5" /> Texte</button>
+            <button type="button" className={actionClass} onClick={() => pageElementInputRef.current?.click()}><Plus aria-hidden="true" className="size-3.5" /> Image</button>
+            <input ref={pageElementInputRef} type="file" accept="image/*" className="hidden" onChange={async (event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) addFrameElement(frame.id, { type: "image", value: await fileToDataUrl(file), x: frame.page.margin, y: frame.page.margin + 24, width: 36, height: 22 });
+            }} />
+          </div>
         </div>
 
-        <div className={`rounded-xl border p-4.5 space-y-4 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Layout className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Surface de sortie</h3>
+        <section className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+          <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">Format PDF</h3>
+          <PageFormatSelect value={frame.page.format} onChange={(format) => setPageOption({ format })} themeMode={themeMode} ariaLabel="Format PDF" />
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Orientation">
+            <button type="button" aria-pressed={frame.page.orientation === "landscape"} onClick={() => setPageOption({ orientation: "landscape" })} className={`${actionClass} aria-pressed:border-primary-500 aria-pressed:bg-primary-100 dark:aria-pressed:bg-primary-900`}>Paysage</button>
+            <button type="button" aria-pressed={frame.page.orientation === "portrait"} onClick={() => setPageOption({ orientation: "portrait" })} className={`${actionClass} aria-pressed:border-primary-500 aria-pressed:bg-primary-100 dark:aria-pressed:bg-primary-900`}>Portrait</button>
           </div>
+        </section>
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              Document PDF
-            </span>
-            <PageFormatSelect
-              value={frame.page.format}
-              onChange={(format) => setPageOption({ format })}
-              themeMode={themeMode}
-              ariaLabel="Surface de sortie de la page"
-            />
-            <span className="text-[10px] leading-normal text-zinc-400 dark:text-zinc-500">
-              A4 est le format standard. A3 et A2 sont réservés à une impression grand format.
-            </span>
-          </div>
+        <div>
+          <InspectorSection title="Marges et placement">
+            <label className="grid gap-1">
+              <span className={`${fieldLabel} flex justify-between gap-2`}>Marges <output>{frame.page.margin} mm</output></span>
+              <input type="range" min={5} max={30} aria-label="Marges" aria-valuetext={`${frame.page.margin} millimètres`} value={frame.page.margin} onChange={(event) => setPageOption({ margin: Number(event.target.value) })} className="h-8 w-full cursor-pointer accent-primary-600" />
+            </label>
+            <label className="grid gap-1">
+              <span className={fieldLabel}>Placement dans le PDF</span>
+              <select value={frame.page.placement ?? "fit"} onChange={(event) => setPageOption({ placement: event.target.value === "exact" ? "exact" : "fit" })} className={inputClass}>
+                <option value="exact">Garder les positions</option>
+                <option value="fit">Centrer et ajuster à la page</option>
+              </select>
+            </label>
+          </InspectorSection>
 
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              Orientation
-            </span>
-            <div className={segmentGroup} role="group" aria-label="Orientation">
-              <button
-                className={segment(frame.page.orientation === "landscape")}
-                onClick={() => setPageOption({ orientation: "landscape" })}
-              >
-                Paysage
-              </button>
-              <button
-                className={segment(frame.page.orientation === "portrait")}
-                onClick={() => setPageOption({ orientation: "portrait" })}
-              >
-                Portrait
-              </button>
+          <InspectorSection title="Logos">
+            {([{ key: "logoUrl", chrome: "logo", label: "Logo principal" }, { key: "secondaryLogoUrl", chrome: "secondaryLogo", label: "Logo secondaire" }] as const).map(({ key, chrome, label }) => (
+              <ImagePicker key={key} label={label} value={frame.meta?.[key] ?? theme[key]} inherited={frame.meta?.[key] === undefined && Boolean(theme[key])}
+                onChange={(value) => void setPageLogo(key, chrome, value)}
+                onRestore={frame.meta?.[key] !== undefined && theme[key] ? () => void setPageLogo(key, chrome, undefined) : undefined}
+              />
+            ))}
+          </InspectorSection>
+
+          <InspectorSection title="Ordre et actions de la page">
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Ordre d’export">
+              <button type="button" onClick={() => reorderFrame(frame.id, -1)} disabled={index === 0} className={actionClass}><ChevronUp aria-hidden="true" className="size-4" /> Remonter</button>
+              <button type="button" onClick={() => reorderFrame(frame.id, 1)} disabled={index === frames.length - 1} className={actionClass}><ChevronDown aria-hidden="true" className="size-4" /> Descendre</button>
             </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <span className="flex justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              <span>Marges</span>
-              <span className="font-mono text-zinc-500">{frame.page.margin} mm</span>
-            </span>
-            <input
-              type="range"
-              min={5}
-              max={30}
-              value={frame.page.margin}
-              onChange={(e) => setPageOption({ margin: Number(e.target.value) })}
-              className="w-full accent-primary-600 dark:accent-primary-400 cursor-pointer bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none h-1"
-            />
-          </div>
-
-          <div className="flex flex-col gap-2 border-t border-zinc-100 pt-4 dark:border-zinc-900/60">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              Placement dans le PDF
-            </span>
-            <button
-              type="button"
-              aria-pressed={frame.page.placement === "exact"}
-              onClick={() => setPageOption({ placement: "exact" })}
-              className={`rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 cursor-pointer ${
-                frame.page.placement === "exact"
-                  ? "border-primary-500 bg-primary-50 text-primary-900 dark:border-primary-500 dark:bg-primary-950/35 dark:text-primary-100"
-                  : themeMode === "dark"
-                  ? "border-zinc-800 bg-zinc-900/40 text-zinc-300 hover:border-zinc-700"
-                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
-              }`}
-            >
-              <span className="block text-xs font-bold">Préserver mes placements</span>
-              <span className="mt-1 block text-[10px] leading-relaxed opacity-70">
-                Les cartes gardent leur position exacte dans la feuille.
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={frame.page.placement !== "exact"}
-              onClick={() => setPageOption({ placement: "fit" })}
-              className={`rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 cursor-pointer ${
-                frame.page.placement !== "exact"
-                  ? "border-primary-500 bg-primary-50 text-primary-900 dark:border-primary-500 dark:bg-primary-950/35 dark:text-primary-100"
-                  : themeMode === "dark"
-                  ? "border-zinc-800 bg-zinc-900/40 text-zinc-300 hover:border-zinc-700"
-                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
-              }`}
-            >
-              <span className="block text-xs font-bold">Ajuster automatiquement</span>
-              <span className="mt-1 block text-[10px] leading-relaxed opacity-70">
-                Le contenu est agrandi et recentré pour remplir la page.
-              </span>
-            </button>
-            <p className="text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-              Les anciens documents conservent l’ajustement automatique tant que vous ne changez pas ce réglage.
-            </p>
-          </div>
-        </div>
-
-        <div className={`rounded-xl border p-4.5 space-y-3 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Settings className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Ordre d'export</h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => reorderFrame(frame.id, -1)}
-              disabled={index === 0}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium border transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default ${
-                themeMode === "dark"
-                  ? "border-zinc-800 bg-zinc-900/40 text-zinc-300 hover:bg-zinc-800"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-              }`}
-            >
-              <ChevronUp className="h-3.5 w-3.5" />
-              <span>Avancer</span>
-            </button>
-            <button
-              onClick={() => reorderFrame(frame.id, 1)}
-              disabled={index === frames.length - 1}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium border transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default ${
-                themeMode === "dark"
-                  ? "border-zinc-800 bg-zinc-900/40 text-zinc-300 hover:bg-zinc-800"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-              }`}
-            >
-              <ChevronDown className="h-3.5 w-3.5" />
-              <span>Reculer</span>
-            </button>
-          </div>
-          <p className="text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-            Position {index + 1} sur {frames.length} dans l'ordre des pages exportées.
-          </p>
-        </div>
-
-        <div className="mt-auto pt-4 border-t border-zinc-100 dark:border-zinc-900/50 flex flex-col gap-2">
-          <button
-            onClick={() => {
+            <button type="button" className={`${actionClass} w-full`} onClick={() => {
               const cloneId = duplicateFrame(frame.id);
               if (cloneId) selectFrame(cloneId);
-            }}
-            className={`flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-medium border transition-colors cursor-pointer ${
-              themeMode === "dark"
-                ? "border-zinc-800 bg-zinc-900/40 text-zinc-300 hover:bg-zinc-800"
-                : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-            }`}
-          >
-            <Copy className="h-3.5 w-3.5" />
-            <span>Dupliquer la page</span>
-          </button>
-          <button
-            onClick={() => deleteFrame(frame.id)}
-            className="w-full flex items-center justify-center gap-2 rounded-xl bg-red-500/10 px-4 py-2.5 text-xs font-semibold text-red-500 hover:bg-red-500 hover:text-white transition-all shadow-sm cursor-pointer"
-          >
-            <Trash className="h-4 w-4" />
-            <span>Supprimer la page</span>
-          </button>
+            }}>Dupliquer la page</button>
+            <button type="button" onClick={() => deleteFrame(frame.id)} className={`${actionClass} w-full text-red-700 dark:text-red-300`}>Retirer la page</button>
+            <p className="text-xs text-zinc-600 dark:text-zinc-400">Les cartes restent sur le canevas.</p>
+          </InspectorSection>
         </div>
       </div>
     );
@@ -692,11 +409,10 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
   // Rendu de sélection multiple
   if (selectedNodeIds.length > 1) {
     return (
-      <div className="flex h-full flex-col gap-5 overflow-y-auto p-5 custom-scrollbar">
+      <div className={panelClass}>
         <SelectionContextHeader
           icon={<Users className="h-4 w-4" />}
           title={`${selectedNodeIds.length} membres`}
-          description="Les modifications communes s'appliquent à toute la sélection."
         />
 
         <div className={`rounded-xl border p-4 space-y-4 ${
@@ -705,10 +421,12 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
           <div className="flex items-center gap-2 pb-1.5 border-b border-zinc-100 dark:border-zinc-900/50">
             <Palette className="h-4 w-4 text-primary-500" />
             <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
-              Couleur du groupe
+              Couleur des cartes sélectionnées
             </span>
           </div>
           <ColorInput
+            label="Appliquer une couleur"
+            showValue={false}
             value={theme.palette[0]}
             onChange={(color) => updateNodesStyleOverride(selectedNodeIds, { accentColor: color })}
             themeMode={themeMode}
@@ -730,25 +448,11 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
 
   // Rendu par défaut : Thème Global de l'organigramme
   if (!selected) {
-    const cardBg = themeMode === "dark" ? "border-zinc-800/80 bg-zinc-900/10" : "border-zinc-200 bg-zinc-50/20";
-    const headerBorder = "flex items-center gap-2 pb-2 border-b border-zinc-100 dark:border-zinc-900/50";
-    const headerTitle = "text-[10px] font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300";
-
+    const stats = computeOrgStats(nodes, edges);
     return (
-      <div className="flex h-full flex-col gap-6 overflow-y-auto p-5 custom-scrollbar">
-        <div>
-          <div className="flex items-center gap-2">
-            <Settings className="h-5 w-5 text-primary-500" />
-            <h2 className="text-sm font-bold tracking-tight text-zinc-800 dark:text-zinc-100">
-              Thème global
-            </h2>
-          </div>
-          <p className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-1.5 leading-normal">
-            Réglez l’apparence et les informations du document.
-          </p>
-        </div>
-
-        <div className={`grid grid-cols-3 rounded-xl p-1 ${themeMode === "dark" ? "bg-zinc-900" : "bg-zinc-100"}`} role="tablist" aria-label="Catégories de propriétés">
+      <div className={panelClass}>
+        <SelectionContextHeader icon={<Settings className="size-4" />} title="Organigramme" />
+        <div className={`grid grid-cols-3 rounded-xl p-1 ${themeMode === "dark" ? "bg-zinc-900" : "bg-zinc-100"}`} role="group" aria-label="Propriétés de l’organigramme">
           {([
             { id: "content", label: "Cartes" },
             { id: "style", label: "Style" },
@@ -756,10 +460,10 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
           ] as const).map((tab) => (
             <button
               key={tab.id}
-              role="tab"
-              aria-selected={inspectorTab === tab.id}
+              type="button"
+              aria-pressed={inspectorTab === tab.id}
               onClick={() => setInspectorTab(tab.id)}
-              className={`rounded-lg px-2 py-2 text-[11px] font-semibold transition-colors ${
+              className={`min-h-9 rounded-lg px-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary-500 ${
                 inspectorTab === tab.id
                   ? themeMode === "dark"
                     ? "bg-zinc-800 text-white shadow-sm"
@@ -774,16 +478,13 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
 
         {/* Groupe 1 : Identité & En-tête */}
         {inspectorTab === "document" && (
-        <div className={`rounded-xl border p-4.5 space-y-4 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Briefcase className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>En-tête & Identité</h3>
-          </div>
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">En-tête et pied de page</h3>
 
           <div className="flex flex-col gap-4">
             <label className="flex flex-col gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-                Sous-titre / Groupe / Entité
+              <span className={fieldLabel}>
+                Sous-titre
               </span>
               <input
                 type="text"
@@ -795,7 +496,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             </label>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+              <span className={fieldLabel}>
                 Pied de page (export)
               </span>
               <input
@@ -807,17 +508,15 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
               />
             </label>
 
-            <LogoPicker
-              label="Logo Principal (Entreprise / Groupe)"
+            <ImagePicker
+              label="Logo principal"
               value={theme.logoUrl}
               onChange={(url) => setTheme({ logoUrl: url })}
-              themeMode={themeMode}
             />
-            <LogoPicker
-              label="Logo Secondaire (Entité / Partenaire)"
+            <ImagePicker
+              label="Logo secondaire"
               value={theme.secondaryLogoUrl}
               onChange={(url) => setTheme({ secondaryLogoUrl: url })}
-              themeMode={themeMode}
             />
 
             {meta.chromeLayout && (
@@ -839,18 +538,16 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
 
         {/* Groupe 2 : Design du Graphique */}
         {inspectorTab === "style" && (
-        <div className={`rounded-xl border p-4.5 space-y-4 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Palette className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Design du Graphique</h3>
-          </div>
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">Apparence des cartes</h3>
 
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+              <span className={fieldLabel}>
                 Couleur d'accent globale
               </span>
               <ColorInput
+                label="Choisir la couleur d’accent"
                 value={theme.accent}
                 onChange={(color) => setTheme({ accent: color })}
                 themeMode={themeMode}
@@ -862,7 +559,9 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
                     key={c.hex}
                     onClick={() => setTheme({ accent: c.hex })}
                     title={c.name}
-                    className={`h-5 w-5 rounded-full border border-black/10 dark:border-white/10 shadow-sm transition-transform hover:scale-110 active:scale-95 cursor-pointer ${
+                    aria-label={c.name}
+                    aria-pressed={theme.accent === c.hex}
+                    className={`size-6 rounded-full border border-black/10 shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:border-white/10 cursor-pointer ${
                       theme.accent === c.hex ? "ring-2 ring-zinc-500 dark:ring-zinc-400" : ""
                     }`}
                     style={{ backgroundColor: c.hex }}
@@ -872,7 +571,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             </div>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+              <span className={fieldLabel}>
                 Police de caractères
               </span>
               <div className="relative">
@@ -891,7 +590,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             </label>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+              <span className={fieldLabel}>
                 Style visuel des nœuds
               </span>
               <div className="relative">
@@ -917,11 +616,13 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
               </span>
               <input
                 type="range"
+                aria-label="Arrondi des coins"
+                aria-valuetext={`${theme.cornerRadius} pixels`}
                 min={0}
                 max={32}
                 value={theme.cornerRadius}
                 onChange={(e) => setTheme({ cornerRadius: Number(e.target.value) })}
-                className="w-full accent-primary-600 dark:accent-primary-400 cursor-pointer bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none h-1"
+                className="h-8 w-full cursor-pointer accent-primary-600 dark:accent-primary-400"
               />
             </div>
 
@@ -932,8 +633,9 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
               <div className="grid grid-cols-2 gap-2">
                 {theme.palette.map((color, i) => (
                   <div key={i} className="flex flex-col gap-1">
-                    <span className="text-[9px] font-medium text-zinc-400">Niveau {i + 1}</span>
+                    <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Niveau {i + 1}</span>
                     <ColorInput
+                      label={`Couleur du niveau ${i + 1}`}
                       value={color}
                       onChange={(val) => {
                         const palette = [...theme.palette];
@@ -953,35 +655,32 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
         {/* Groupe 3 : Options d'affichage */}
         {inspectorTab === "content" && (
         <>
-        <div className={`rounded-xl border p-4.5 space-y-4 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Layout className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Paramètres des Cartes</h3>
-          </div>
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">Afficher sur les cartes</h3>
 
-          <div className="flex flex-col gap-1">
+          <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
             <DisplayToggle
-              label="Photos / avatars"
+              label="Photos"
               checked={display.showPhotos}
               onChange={(v) => setDisplay({ showPhotos: v })}
             />
             <DisplayToggle
-              label="Intitulés de poste"
+              label="Postes"
               checked={display.showRoles}
               onChange={(v) => setDisplay({ showRoles: v })}
             />
             <DisplayToggle
-              label="Badges de pôle"
+              label="Pôles"
               checked={display.showDepartments}
               onChange={(v) => setDisplay({ showDepartments: v })}
             />
             <DisplayToggle
-              label="Adresses e-mail"
+              label="E-mails"
               checked={display.showEmails}
               onChange={(v) => setDisplay({ showEmails: v })}
             />
             <DisplayToggle
-              label="Numéros de téléphone"
+              label="Téléphones"
               checked={display.showPhones}
               onChange={(v) => setDisplay({ showPhones: v })}
             />
@@ -989,11 +688,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
         </div>
 
         {/* Groupe 4 : Statistiques */}
-        <div className={`rounded-xl border p-4.5 space-y-4 ${cardBg}`}>
-          <div className={headerBorder}>
-            <Users className="h-4 w-4 text-primary-500" />
-            <h3 className={headerTitle}>Effectifs & Répartition</h3>
-          </div>
+        <InspectorSection title="Effectifs et répartition">
 
           <div className="grid grid-cols-3 gap-2">
             {[
@@ -1008,7 +703,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
                 <span className="text-base font-bold tracking-tight text-zinc-800 dark:text-zinc-100 tabular-nums">
                   {stat.value}
                 </span>
-                <span className="text-[9px] font-medium text-zinc-400 dark:text-zinc-500">{stat.label}</span>
+                <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">{stat.label}</span>
               </div>
             ))}
           </div>
@@ -1033,7 +728,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
               ))}
             </div>
           )}
-        </div>
+        </InspectorSection>
         </>
         )}
 
@@ -1048,7 +743,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             }`}
           >
             <Plus className="h-4 w-4" />
-            <span>Ajouter un membre racine</span>
+            <span>Ajouter un membre sans responsable</span>
           </button>
         </div>
       </div>
@@ -1056,16 +751,13 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
   }
 
   // Rendu : Propriétés du membre sélectionné
-  const cardBg = themeMode === "dark" ? "border-zinc-800/80 bg-zinc-900/10" : "border-zinc-200 bg-zinc-50/20";
-  const headerBorder = "flex items-center gap-2 pb-2 border-b border-zinc-100 dark:border-zinc-900/50";
-  const headerTitle = "text-[10px] font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300";
 
   return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto p-5 custom-scrollbar">
+    <div key={selected.id} className={panelClass}>
       <SelectionContextHeader
         icon={<Briefcase className="h-4 w-4" />}
         title={selected.data.name || "Sans nom"}
-        description={selected.data.role ? `Fiche membre · ${selected.data.role}` : "Fiche membre"}
+        description="Fiche membre"
       >
         {teamSize && teamSize.total > 0 && (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-white/70 px-2.5 py-1 text-[10px] font-semibold text-primary-700 dark:bg-primary-950/40 dark:text-primary-300">
@@ -1075,108 +767,59 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
         )}
       </SelectionContextHeader>
 
-      {/* Groupe 1 : Profil & Avatar */}
-      <div className={`rounded-xl border p-4 space-y-4 ${cardBg}`}>
-        <div className={headerBorder}>
-          <Camera className="h-4 w-4 text-primary-500" />
-          <h3 className={headerTitle}>Photo de profil</h3>
-        </div>
+      <div className="space-y-3">
+        <label className="flex flex-col gap-1.5">
+          <span className={fieldLabel}>
+            Nom complet
+          </span>
+          <input
+            ref={nameInputRef}
+            data-org-node-name-input="true"
+            type="text"
+            value={selected.data.name}
+            onFocus={() => updateEditingNode(selected.id)}
+            onBlur={() => updateEditingNode(null)}
+            onChange={(e) => updateNodeData(selected.id, { name: e.target.value })}
+            className={inputClass}
+          />
+        </label>
 
-        <div className="flex items-center gap-4">
-          {selected.data.avatarUrl ? (
-            <div className="relative group h-14 w-14 shrink-0 rounded-full overflow-hidden border-2 border-zinc-200 dark:border-zinc-700 shadow-md">
-              <img src={selected.data.avatarUrl} alt="" className="h-full w-full object-cover" />
-              <button
-                onClick={() => updateNodeData(selected.id, { avatarUrl: undefined })}
-                title="Supprimer la photo"
-                className="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-white text-[9px] font-semibold cursor-pointer"
-              >
-                Retirer
-              </button>
-            </div>
-          ) : (
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-dashed text-xs transition-all cursor-pointer ${
-                themeMode === "dark"
-                  ? "border-zinc-800 bg-zinc-900/40 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400"
-                  : "border-zinc-200 bg-zinc-50/40 text-zinc-400 hover:border-zinc-300 hover:text-zinc-600"
-              }`}
-            >
-              <Camera className="h-5 w-5" />
-            </button>
-          )}
-          <div className="flex flex-col items-start gap-1">
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors cursor-pointer ${
-                themeMode === "dark"
-                  ? "border-zinc-800 bg-zinc-900/40 text-zinc-300 hover:bg-zinc-800"
-                  : "border-zinc-200 bg-zinc-50/60 text-zinc-600 hover:bg-zinc-100"
-              }`}
-            >
-              {selected.data.avatarUrl ? "Changer" : "Importer une photo"}
-            </button>
-            <span className="text-[9px] text-zinc-400 dark:text-zinc-500">Carrée de préférence</span>
-          </div>
-          <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
-        </div>
+        <label className="flex flex-col gap-1.5">
+          <span className={fieldLabel}>
+            Poste
+          </span>
+          <input
+            type="text"
+            data-org-node-role-input="true"
+            value={selected.data.role ?? ""}
+            onFocus={() => updateEditingNode(selected.id)}
+            onBlur={() => updateEditingNode(null)}
+            onChange={(e) => updateNodeData(selected.id, { role: e.target.value })}
+            className={inputClass}
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className={fieldLabel}>
+            Pôle
+          </span>
+          <input
+            type="text"
+            value={selected.data.department ?? ""}
+            onFocus={() => updateEditingNode(selected.id)}
+            onBlur={() => updateEditingNode(null)}
+            onChange={(e) => updateNodeData(selected.id, { department: e.target.value })}
+            className={inputClass}
+          />
+        </label>
       </div>
-
-      {/* Groupe 2 : Informations du membre */}
-      <div className={`rounded-xl border p-4 space-y-4 ${cardBg}`}>
-        <div className={headerBorder}>
-          <Briefcase className="h-4 w-4 text-primary-500" />
-          <h3 className={headerTitle}>Champs Membre</h3>
-        </div>
-
-        <div className="flex flex-col gap-4">
+      <button type="button" onClick={() => addNode(selected.id)} className={`${actionClass} border-primary-300 text-primary-700 dark:border-primary-700 dark:text-primary-200`}>
+        <UserPlus aria-hidden="true" className="size-4" /> Ajouter un subordonné
+      </button>
+      <div>
+        <InspectorSection title="Coordonnées">
           <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              Nom complet
-            </span>
-            <input
-              ref={nameInputRef}
-              data-org-node-name-input="true"
-              type="text"
-              value={selected.data.name}
-              onFocus={() => updateEditingNode(selected.id)}
-              onBlur={() => updateEditingNode(null)}
-              onChange={(e) => updateNodeData(selected.id, { name: e.target.value })}
-              className={inputClass}
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              Intitulé de poste
-            </span>
-            <input
-              type="text"
-              value={selected.data.role ?? ""}
-              onFocus={() => updateEditingNode(selected.id)}
-              onBlur={() => updateEditingNode(null)}
-              onChange={(e) => updateNodeData(selected.id, { role: e.target.value })}
-              className={inputClass}
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-              Pôle / Département
-            </span>
-            <input
-              type="text"
-              value={selected.data.department ?? ""}
-              onFocus={() => updateEditingNode(selected.id)}
-              onBlur={() => updateEditingNode(null)}
-              onChange={(e) => updateNodeData(selected.id, { department: e.target.value })}
-              className={inputClass}
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+            <span className={fieldLabel}>
               Adresse e-mail
             </span>
             <input
@@ -1190,7 +833,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
           </label>
 
           <label className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+            <span className={fieldLabel}>
               Téléphone
             </span>
             <input
@@ -1202,26 +845,16 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
               className={inputClass}
             />
           </label>
-        </div>
-      </div>
-
-      {/* Groupe 3 : Couleur Propre */}
-      <div className={`rounded-xl border p-4 space-y-4 ${cardBg}`}>
-        <div className={headerBorder}>
-          <Palette className="h-4 w-4 text-primary-500" />
-          <h3 className={headerTitle}>Couleur de ce nœud</h3>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-            Couleur de cette branche
-          </span>
-          <p className="text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-            Les collaborateurs héritent de cette couleur, sauf s’ils possèdent leur propre couleur.
-          </p>
+        </InspectorSection>
+        <InspectorSection title="Photo">
+          <ImagePicker label="Photo de profil" value={selected.data.avatarUrl} onChange={(avatarUrl) => updateNodeData(selected.id, { avatarUrl })} photo />
+        </InspectorSection>
+        <InspectorSection title="Couleur de branche">
           <div className="flex items-center gap-2">
             <div className="flex-1">
               <ColorInput
+                label="Choisir la couleur de branche"
+                showValue={Boolean(selected.styleOverride?.accentColor)}
                 value={selected.styleOverride?.accentColor ?? theme.palette[0]}
                 onChange={(color) => updateNodeStyleOverride(selected.id, { accentColor: color })}
                 themeMode={themeMode}
@@ -1243,90 +876,62 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
                 key={c.hex}
                 onClick={() => updateNodeStyleOverride(selected.id, { accentColor: c.hex })}
                 title={c.name}
-                className={`h-5 w-5 rounded-full border border-black/10 dark:border-white/10 shadow-sm transition-transform hover:scale-110 active:scale-95 cursor-pointer ${
-                  (selected.styleOverride?.accentColor ?? theme.palette[0]) === c.hex ? "ring-2 ring-zinc-500 dark:ring-zinc-400" : ""
+                aria-label={c.name}
+                aria-pressed={selected.styleOverride?.accentColor === c.hex}
+                className={`size-6 rounded-full border border-black/10 shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:border-white/10 cursor-pointer ${
+                  selected.styleOverride?.accentColor === c.hex ? "ring-2 ring-zinc-500 dark:ring-zinc-400" : ""
                 }`}
                 style={{ backgroundColor: c.hex }}
               />
             ))}
           </div>
-        </div>
-      </div>
-
-      {/* Groupe 4 : Rattachements Fonctionnels */}
-      <div className={`rounded-xl border p-4 space-y-4 ${cardBg}`}>
-        <div className={headerBorder}>
-          <GitFork className="h-4 w-4 text-primary-500" />
-          <h3 className={headerTitle}>Rattachements fonctionnels</h3>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          {dottedManagers.map(({ edge, manager }) => (
-            <div
-              key={edge.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 px-2.5 py-1.5"
-            >
-              <span className="truncate text-xs text-zinc-700 dark:text-zinc-300">
-                {manager?.data.name || "Membre supprimé"}
-              </span>
-              <button
-                onClick={() => deleteEdge(edge.id)}
-                title="Retirer ce rattachement fonctionnel"
-                aria-label={`Retirer le rattachement fonctionnel à ${manager?.data.name ?? "ce membre"}`}
-                className="shrink-0 rounded-md p-0.5 text-zinc-400 transition-colors hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
+        </InspectorSection>
+        <InspectorSection title="Liens fonctionnels (pointillés)">
+          <div className="flex flex-col gap-2">
+            {dottedManagers.map(({ edge, manager }) => (
+              <div
+                key={edge.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 px-2.5 py-1.5"
               >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))}
-          {dottedCandidates.length > 0 && (
-            <div className="relative">
-              <select
-                value=""
-                aria-label="Ajouter un rattachement fonctionnel"
-                onChange={(e) => {
-                  if (e.target.value) addDottedEdge(e.target.value, selected.id);
-                }}
-                className={selectClass}
-              >
-                <option value="">Ajouter un rattachement…</option>
-                {dottedCandidates.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.data.name || "Sans nom"}
-                    {n.data.role ? ` — ${n.data.role}` : ""}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
-            </div>
-          )}
-          <p className="text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
-            Trait pointillé sur l'organigramme (n+1 fonctionnel, mission transverse). N'affecte ni la
-            hiérarchie, ni les statistiques, ni la colonne Responsable du CSV.
-          </p>
-        </div>
-      </div>
-
-      {/* Groupe 5 : Actions */}
-      <div className={`rounded-xl border p-4 space-y-3 ${cardBg}`}>
-        <div className={headerBorder}>
-          <Settings className="h-4 w-4 text-primary-500" />
-          <h3 className={headerTitle}>Actions hiérarchiques</h3>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <button
-            onClick={() => addNode(selected.id)}
-            className={`flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold shadow-sm transition-all hover:scale-102 active:scale-98 cursor-pointer ${
-              themeMode === "dark"
-                ? "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
-                : "bg-primary-50 text-primary-700 border border-primary-200/50 hover:bg-primary-100/80"
-            }`}
-          >
-            <UserPlus className="h-4 w-4" />
-            <span>Ajouter un subordonné</span>
-          </button>
-
+                <span className="truncate text-xs text-zinc-700 dark:text-zinc-300">
+                  {manager?.data.name || "Membre supprimé"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => deleteEdge(edge.id)}
+                  title="Retirer ce rattachement fonctionnel"
+                  aria-label={`Retirer le rattachement fonctionnel à ${manager?.data.name ?? "ce membre"}`}
+                  className="grid size-7 shrink-0 place-items-center rounded-md text-zinc-500 transition-colors hover:text-red-500 hover:bg-red-500/10 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+            {dottedCandidates.length > 0 && (
+              <div className="relative">
+                <select
+                  value=""
+                  aria-label="Ajouter un rattachement fonctionnel"
+                  onChange={(e) => {
+                    if (e.target.value) addDottedEdge(e.target.value, selected.id);
+                  }}
+                  className={selectClass}
+                >
+                  <option value="">Ajouter un rattachement…</option>
+                  {dottedCandidates.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.data.name || "Sans nom"}
+                      {n.data.role ? ` — ${n.data.role}` : ""}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+              </div>
+            )}
+            {!dottedManagers.length && !dottedCandidates.length && <span className={fieldLabel}>Aucun autre membre disponible</span>}
+          </div>
+        </InspectorSection>
+        <InspectorSection title="Autres actions">
           <button
             onClick={() => duplicateNode(selected.id)}
             className={`flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-medium border transition-colors cursor-pointer ${
@@ -1360,7 +965,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             <Trash className="h-4 w-4" />
             <span>Supprimer ce membre</span>
           </button>
-        </div>
+        </InspectorSection>
       </div>
     </div>
   );

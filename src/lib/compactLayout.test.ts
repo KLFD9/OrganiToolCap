@@ -162,3 +162,16 @@ describe("layoutCompact", () => {
     expect(JSON.stringify(nodes)).toBe(before);
   });
 });
+
+it("espace les cartes empilées selon les coordonnées affichées", () => {
+  const nodes: OrgNode[] = ["root", "a", "b", "c"].map((id) => ({
+    id,
+    position: { x: 0, y: 0 },
+    data: { name: id, department: "Marketing", email: "a@example.test", phone: "0123456789" },
+  }));
+  const edges: OrgEdge[] = ["a", "b", "c"].map((id) => ({ id, source: "root", target: id }));
+  const visible = layoutCompact(nodes, edges).nodes;
+  const hidden = layoutCompact(nodes, edges, { showDepartments: false, showEmails: false, showPhones: false }).nodes;
+  expect(visible[2].position.y - visible[1].position.y).toBe(84 + 22 + 60 + 20);
+  expect(hidden[2].position.y - hidden[1].position.y).toBe(84 + 20);
+});

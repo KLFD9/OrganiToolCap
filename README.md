@@ -12,12 +12,13 @@ npm test         # tests unitaires (vitest)
 npm run lint     # eslint
 ```
 
-L'app reprend automatiquement le dernier brouillon local disponible. Au premier lancement, elle ouvre une page vierge et guide l'ajout de la première personne ; la démonstration **Société Horizon** reste accessible volontairement depuis le menu d'aide.
+L'app reprend automatiquement le dernier brouillon local disponible. Au premier lancement, elle ouvre une page vierge et guide l'ajout de la première personne ; la démonstration **Société Horizon** reste accessible volontairement depuis le menu **Fichier**.
 
 ## Principes de données
 
 - **Le fichier est la source de vérité.** Le travail s'enregistre dans un fichier `*.orgchart.json` (format versionné, validé par zod à l'ouverture). Il se rouvre à l'identique sur n'importe quel poste : nœuds, positions, styles, logos et photos (encodés en data-URI, fichier autonome).
-- **Autosauvegarde de confort** dans IndexedDB (Dexie) : en cas de fermeture accidentelle, l'app propose de restaurer le brouillon au démarrage. Ce brouillon est lié au navigateur — le partage et l'archivage passent toujours par « Enregistrer le fichier ».
+- **Images embarquées.** Importez les logos et portraits depuis leur fichier pour les afficher et les exporter. Les adresses d’images externes présentes dans un organigramme sont conservées dans la source et ignorées au rendu.
+- **Autosauvegarde de confort** dans IndexedDB (Dexie) : en cas de fermeture accidentelle, l’app restaure le brouillon au démarrage. Ce brouillon est lié au navigateur — le partage par fichier et l’archivage passent par « Enregistrer ». Après un enregistrement réussi, le brouillon est supprimé si le document n’a pas changé pendant l’écriture.
 - **Collaboration volontaire** : « Partager » crée une session WebRTC temporaire par lien. Le document est synchronisé entre participants, tandis que curseurs, sélections et pseudonymes restent éphémères et ne sont jamais ajoutés au fichier.
 - Enregistrement via la File System Access API quand elle est disponible (Ctrl+S silencieux après le premier « Enregistrer sous »), sinon téléchargement classique.
 
@@ -33,7 +34,7 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 - **Statistiques d'effectifs** : effectif total, nombre d'encadrants, profondeur hiérarchique et répartition par pôle dans l'inspecteur ; taille d'équipe (directs / total) sur la fiche de chaque responsable.
 - **Vue annuaire (éditable)** : table triable et filtrable de tous les membres, synchronisée avec le canvas — et véritable poste de travail : **double-clic sur une cellule pour la modifier** (nom, poste, pôle, e-mail, et même le responsable via un sélecteur avec garde anti-cycle), ajout de membres et de subordonnés, suppression, le tout annulable (Ctrl+Z). Sélectionner une ligne ouvre la fiche dans l'inspecteur, « voir dans l'organigramme » recentre la vue sur la personne.
 - **Affichage des cartes** : photos, intitulés de poste, badges de pôle et e-mails s'activent/désactivent globalement ; le choix est enregistré dans le fichier et respecté par l'export PowerPoint éditable.
-- **Cartes adaptatives** : une fiche sans pôle, e-mail ni téléphone adopte une silhouette compacte avec l’identité recentrée ; la hauteur augmente uniquement lorsque des informations supplémentaires sont réellement affichées. Le canvas, le routage et le PDF vectoriel utilisent le même calcul.
+- **Cartes adaptatives** : une fiche sans pôle, e-mail ni téléphone adopte une silhouette compacte avec l’identité recentrée ; la hauteur augmente uniquement lorsque des informations supplémentaires sont réellement affichées. Le canvas, le routage, le rangement automatique et le PDF vectoriel utilisent le même calcul de hauteur.
 - **Import Excel / CSV contrôlé** : ouvrez directement un classeur `.xlsx` ou un export CSV Excel / Google Sheets. Pour Excel, choisissez la feuille, la ligne d’en-tête et la correspondance des colonnes `Nom`, `Poste`, `Pôle`, `E-mail`, `Téléphone` et `Responsable`. Avant toute modification, un aperçu local résume les personnes, responsables, racines et anomalies. Le client choisit ensuite une mise en page automatique orientée page ou l’ordre brut du fichier ; l’import ouvre un nouveau document, reste annulable et ne réutilise jamais silencieusement le chemin du fichier précédent.
 - **Comparaison locale de versions** : comparez un ancien `.orgchart.json` au document actuel pour identifier arrivées, départs, changements de poste, de pôle, de coordonnées, de responsable et de rattachements fonctionnels. Le rapprochement privilégie l’identifiant puis l’e-mail et signale les identités ambiguës, sans modifier aucun fichier.
 - **Layout automatique orienté page** : « Réorganiser pour la page » compare plusieurs dispositions (arbre vertical/horizontal via elkjs, compacte, grille) et applique celle qui donne le plus grand texte imprimé sur le format du document — annulable par Ctrl+Z. Le mode manuel conserve les positions dans le fichier.
@@ -61,13 +62,15 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 | `Tab` / `Entrée` (membre sélectionné) | Ajouter un subordonné / un collègue |
 | `Suppr` / `Retour arrière` | Supprimer la sélection |
 | `Flèches` (`Shift` = pas large) | Déplacer la sélection en une étape annulable |
-| `Échap` | Quitter le mode présentation |
+| `Échap` | Fermer l’aperçu ou les réglages d’export, ou quitter le mode présentation |
 
 ## Stack
 
 Vite · React · TypeScript · @xyflow/react (canvas) · elkjs (layout, chargé à la demande) · Zustand (state) · Dexie (autosave) · html-to-image + jsPDF + pptxgenjs (exports, chargés à la demande) · Tailwind CSS · zod (validation du format de fichier).
 
 L'analyse concurrentielle et le positionnement produit sont documentés dans [`docs/ANALYSE_CONCURRENTIELLE.md`](docs/ANALYSE_CONCURRENTIELLE.md). La décision produit « Web / A4 / grand format » et l'écart WYSIWYG restant sont détaillés dans [`docs/AUDIT_SURFACES_EXPORT.md`](docs/AUDIT_SURFACES_EXPORT.md).
+
+Les corrections et les vérifications du 25 novembre 2026 figurent dans le [suivi de développement](docs/SUIVI_DEVELOPPEMENT.md).
 
 Le relais privé, le serveur TURN et les variables Vercel sont détaillés dans
 [`docs/DEPLOIEMENT_COLLABORATION.md`](docs/DEPLOIEMENT_COLLABORATION.md).

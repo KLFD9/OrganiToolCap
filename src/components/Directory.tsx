@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { ChangeReviewDialog } from "./ChangeReviewDialog";
+import { matchPortraitFiles, readPortrait } from "../lib/portraitImport";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { useOrgChartStore } from "../store/useOrgChartStore";
 import { isHierarchyEdge } from "../types/orgchart";
@@ -9,6 +11,7 @@ import {
   Search,
   Plus,
   LayoutGrid,
+  Images,
   UserPlus,
   Eye,
   Trash2,
@@ -144,6 +147,12 @@ function EditableCell({
 }
 
 export function Directory({ themeMode, onClose }: DirectoryProps) {
+  const portraitInputRef = useRef<HTMLInputElement>(null);
+  const [portraitNotice, setPortraitNotice] = useState("");
+  const [portraitReview, setPortraitReview] = useState<{
+    snapshot: ReturnType<typeof useOrgChartStore.getState>;
+    result: ReturnType<typeof matchPortraitFiles<File>>;
+  } | null>(null);
   const collaboration = useCollaboration();
   const { updateEditingNode } = collaboration;
   const nodes = useOrgChartStore((s) => s.nodes);
@@ -239,6 +248,41 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
         dark ? "bg-editor-bg-dark text-text-dark" : "bg-editor-bg-light text-text-light"
       }`}
     >
+      {portraitReview && (
+        <ChangeReviewDialog title="Vérifier les portraits" applyLabel="Importer les portraits" groups={[{
+          title: "Associations proposées",
+          initiallySelected: false,
+          rows: portraitReview.result.matches.map(({ node, file }) => ({ id: node.id, label: node.data.name, detail: `${file.name}${node.data.avatarUrl ? " · remplace le portrait actuel" : ""}` })),
+        }]} onCancel={() => setPortraitReview(null)} onApply={async (ids) => {
+          const { snapshot, result } = portraitReview;
+          const photos = new Map<string, string>();
+          const failed: string[] = [];
+          for (const { node, file } of result.matches) {
+            if (!ids.has(node.id)) continue;
+            try {
+              photos.set(node.id, await readPortrait(file));
+            } catch {
+              failed.push(file.name);
+            }
+          }
+          const nodes = photos.size ? snapshot.nodes.map((node) => {
+            const avatarUrl = photos.get(node.id);
+            return avatarUrl ? { ...node, data: { ...node.data, avatarUrl } } : node;
+          }) : snapshot.nodes;
+          const applied = snapshot.applyPeopleChanges(snapshot, { nodes, edges: snapshot.edges });
+          setPortraitNotice(applied
+            ? `${photos.size} portrait(s) importé(s).${failed.length ? ` Fichiers illisibles : ${failed.join(", ")}.` : ""}`
+            : "Le document a changé. Sélectionnez à nouveau les portraits.");
+          setPortraitReview(null);
+        }}>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">Sélectionnez les portraits à importer. Les fichiers sont associés par e-mail, nom complet ou identifiant.</p>
+          {!portraitReview.result.matches.length && <p className="text-sm font-medium">Aucun portrait associé.</p>}
+          {portraitReview.result.warnings.length > 0 && <ul className="list-inside list-disc text-sm">
+            {portraitReview.result.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+          </ul>}
+        </ChangeReviewDialog>
+      )}
+      {portraitNotice && <p role="status" className="px-6 pt-3 text-sm text-zinc-600 dark:text-zinc-300">{portraitNotice}</p>}
       {/* En-tête : titre, filtre, ajout et retour */}
       <div className="flex flex-wrap items-center gap-3 px-6 pt-5 pb-4">
         <div>
@@ -275,6 +319,18 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
           <Plus className="h-3.5 w-3.5" />
           <span>Ajouter un membre</span>
         </button>
+
+        <button type="button" disabled={!nodes.length} onClick={() => portraitInputRef.current?.click()} className="flex min-h-8 items-center gap-1.5 rounded-lg border border-zinc-300 px-3 text-xs font-semibold hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800">
+          <Images aria-hidden="true" className="size-3.5" /> Importer des portraits
+        </button>
+        <input ref={portraitInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/avif" multiple className="hidden" onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (!files.length) return;
+          const snapshot = useOrgChartStore.getState();
+          setPortraitNotice("");
+          setPortraitReview({ snapshot, result: matchPortraitFiles(snapshot.nodes, files) });
+        }} />
 
         <button
           onClick={onClose}

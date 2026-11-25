@@ -5,6 +5,7 @@ import {
   safePixelRatio,
   fitContain,
   fitExportLogoDimensions,
+  filterFlowCapture,
   PDF_TILE_PX_PER_MM,
 } from "./pdfExport";
 
@@ -124,5 +125,20 @@ describe("fitExportLogoDimensions", () => {
 
   it("rasterise un SVG à une définition adaptée à l'impression", () => {
     expect(fitExportLogoDimensions(100, 50, true)).toEqual({ width: 512, height: 256 });
+  });
+});
+
+describe("filterFlowCapture", () => {
+  it("écarte les cartes et liens d’autres pages de la capture réelle", () => {
+    const scope = filterFlowCapture([{ id: "inside", position: { x: 0, y: 0 }, data: {} }], ["internal"]);
+    const element = (className: string, id: string) => ({
+      getAttribute: () => id,
+      classList: { contains: (value: string) => value === className },
+    }) as unknown as HTMLElement;
+    expect(scope(element("react-flow__node", "inside"))).toBe(true);
+    expect(scope(element("react-flow__node", "outside"))).toBe(false);
+    expect(scope(element("react-flow__edge", "internal"))).toBe(true);
+    expect(scope(element("react-flow__edge", "cross-page"))).toBe(false);
+    expect(scope(element("other", "outside"))).toBe(true);
   });
 });

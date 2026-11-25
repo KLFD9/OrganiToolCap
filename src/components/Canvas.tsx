@@ -16,13 +16,14 @@ import {
   type OnSelectionChangeFunc,
   type Node,
   type Edge,
+  type Viewport,
 } from "@xyflow/react";
 import { Eye, EyeOff } from "lucide-react";
 import { useOrgChartStore } from "../store/useOrgChartStore";
 import { computeInheritedAccentColors, computeLevels, computeNodeHeight, computeNodeWidth } from "../lib/nodeStyle";
 import { computeDepartmentGroups, buildGroupTheme } from "../lib/groups";
 import { computeGeometricStackIds, CARD_WIDTH, CARD_HEIGHT } from "../lib/compactLayout";
-import { buildChildrenMap, computeDescendantCounts, computeHiddenNodeIds, wouldCreateHierarchyCycle } from "../lib/hierarchy";
+import { buildChildrenMap, computeCanvasHiddenNodeIds, computeDescendantCounts, wouldCreateHierarchyCycle } from "../lib/hierarchy";
 import { resolveDisplay, isHierarchyEdge, type ChromeElement, type ChromeKey, type ChromeLayout } from "../types/orgchart";
 import {
   computeFrameMembership,
@@ -200,9 +201,11 @@ function useImageAspects(urls: Array<string | undefined>): Map<string, number> {
 interface CanvasProps {
   themeMode?: "light" | "dark";
   showGroups?: boolean;
+  dockSelection?: boolean;
+  onEditSelection?: (field: "name" | "role") => void;
 }
 
-export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "light", showGroups = false }, ref) => {
+export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "light", showGroups = false, dockSelection = false, onEditSelection }, ref) => {
   const collaboration = useCollaboration();
   const storeNodes = useOrgChartStore((s) => s.nodes);
   const storeEdges = useOrgChartStore((s) => s.edges);
@@ -241,7 +244,11 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
   const addFrameForBranch = useOrgChartStore((s) => s.addFrameForBranch);
   const arrangeFrame = useOrgChartStore((s) => s.arrangeFrame);
 
-  const { screenToFlowPosition, fitView, fitBounds, getZoom } = useReactFlow();
+  const teamViewRootId = useOrgChartStore((s) => s.teamViewRootId);
+  const setTeamView = useOrgChartStore((s) => s.setTeamView);
+  const { screenToFlowPosition, fitView, fitBounds, getZoom, getViewport, setViewport } = useReactFlow();
+  const beforeTeamView = useRef<Viewport | null>(null);
+  const teamRoot = storeNodes.find((node) => node.id === teamViewRootId);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const pageImageInputRef = useRef<HTMLInputElement>(null);
   const [pendingPageImageFrameId, setPendingPageImageFrameId] = useState<string | null>(null);
@@ -303,8 +310,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
 
   // Repli de branches : nœuds masqués et effectifs par responsable
   const hiddenIds = useMemo(
-    () => computeHiddenNodeIds(collapsedNodeIds, storeEdges),
-    [collapsedNodeIds, storeEdges]
+    () => computeCanvasHiddenNodeIds(storeNodes, storeEdges, collapsedNodeIds, teamViewRootId),
+    [storeNodes, collapsedNodeIds, storeEdges, teamViewRootId]
   );
   const childrenMap = useMemo(() => buildChildrenMap(storeEdges), [storeEdges]);
   const descendantCounts = useMemo(() => computeDescendantCounts(storeEdges), [storeEdges]);
@@ -356,13 +363,12 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
     const display = resolveDisplay(theme);
-    const maxRight = visibleNodes.length > 0
-      ? Math.max(...visibleNodes.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)))
-      : minX + CARD_WIDTH;
+    const maxRight = Math.max(...visibleNodes.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)));
+    const maxBottom = Math.max(...visibleNodes.map((n) => n.position.y + computeNodeHeight(n, display)));
     const boundsW = (maxRight - minX) * CAPTURE_MARGIN;
-    const boundsH = (Math.max(...ys) - minY + CARD_HEIGHT) * CAPTURE_MARGIN;
+    const boundsH = (maxBottom - minY) * CAPTURE_MARGIN;
     const centerX = minX + (maxRight - minX) / 2;
-    const centerY = minY + (Math.max(...ys) - minY + CARD_HEIGHT) / 2;
+    const centerY = minY + (maxBottom - minY) / 2;
 
     const px = (mm: number) => mm / COMFORT_MM_PER_PX;
     const width = px(paperMm.width);
@@ -388,8 +394,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           hasHeader: offsets.topOffset > page.margin,
           hasFooter: offsets.bottomOffset > page.margin,
           label: `${FORMAT_LABEL[page.format]} ${ORIENTATION_LABEL[page.orientation]} · le contenu doit tenir dans les pointillés`,
-          fontPt: estimate.fontPt,
-          rating: estimate.rating,
+          readability: estimate,
           dark: themeMode === "dark",
         },
       },
@@ -417,18 +422,17 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       const members = (membership.byFrame.get(frame.id) ?? [])
         .map((id) => nodesById.get(id))
         .filter((n): n is NonNullable<typeof n> => Boolean(n));
-      const xs = members.map((n) => n.position.x);
-      const ys = members.map((n) => n.position.y);
       const display = resolveDisplay(theme);
-      const maxRight = members.length > 0
-        ? Math.max(...members.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)))
-        : 0;
-      const minLeft = members.length > 0 ? Math.min(...xs) : 0;
-      const boundsW = members.length > 0 ? (maxRight - minLeft) * CAPTURE_MARGIN : 1;
-      const boundsH = members.length > 0 ? (Math.max(...ys) - Math.min(...ys) + CARD_HEIGHT) * CAPTURE_MARGIN : 1;
-      const estimate = frame.page.placement === "exact"
-        ? { fontPt: READABLE_PT_GOOD, rating: "good" as const, cardWidthMm: Math.round(CARD_WIDTH * COMFORT_MM_PER_PX) }
-        : estimateReadability(boundsW, boundsH, avail.width, avail.height);
+      let readability: PageGuideData["readability"];
+      if (members.length > 0) {
+        const minLeft = Math.min(...members.map((n) => n.position.x));
+        const minTop = Math.min(...members.map((n) => n.position.y));
+        const maxRight = Math.max(...members.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)));
+        const maxBottom = Math.max(...members.map((n) => n.position.y + computeNodeHeight(n, display)));
+        readability = frame.page.placement === "exact"
+          ? { fontPt: READABLE_PT_GOOD, rating: "good" }
+          : estimateReadability((maxRight - minLeft) * CAPTURE_MARGIN, (maxBottom - minTop) * CAPTURE_MARGIN, avail.width, avail.height);
+      }
 
       return {
         id: frameNodeId(frame.id),
@@ -458,8 +462,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           hasHeader: offsets.topOffset > frame.page.margin,
           hasFooter: offsets.bottomOffset > frame.page.margin,
           label: `${FORMAT_LABEL[frame.page.format]} ${ORIENTATION_LABEL[frame.page.orientation]} · ${frame.page.placement === "exact" ? "placements préservés" : "ajusté"}`,
-          fontPt: estimate.fontPt,
-          rating: estimate.rating,
+          readability,
           dark: themeMode === "dark",
           frameName: frame.name,
           frameColor: frame.color,
@@ -733,7 +736,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           level: levels.get(n.id) ?? 0,
           direction: layout.direction,
           targetSide: stackedIds.has(n.id) ? ("left" as const) : undefined,
-          childCount: childrenMap.get(n.id)?.length ?? 0,
+          childCount: n.id === teamViewRootId ? 0 : childrenMap.get(n.id)?.length ?? 0,
           hiddenCount: collapsedNodeIds.includes(n.id) ? descendantCounts.get(n.id) ?? 0 : 0,
           collapsed: collapsedNodeIds.includes(n.id),
           // Estompage lié au cadre de page : la vue « propre » (cadre masqué,
@@ -755,6 +758,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       membership,
       pageGuideEnabled,
       inheritedAccentColors,
+      teamViewRootId,
     ]
   );
 
@@ -821,6 +825,28 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     const id = selectedMemberIds[0];
     return (descendantCounts.get(id) ?? 0) > 0 ? id : undefined;
   }, [selectedMemberIds, descendantCounts]);
+  const focusTeam = useCallback(() => {
+    if (!selectedBranchRootId) return;
+    if (!teamViewRootId) beforeTeamView.current = getViewport();
+    setTeamView(selectedBranchRootId);
+    const hidden = computeCanvasHiddenNodeIds(storeNodes, storeEdges, collapsedNodeIds, selectedBranchRootId);
+    const members = storeNodes.filter((node) => !hidden.has(node.id));
+    if (!members.length) return;
+    const display = resolveDisplay(theme);
+    const x = Math.min(...members.map((node) => node.position.x));
+    const y = Math.min(...members.map((node) => node.position.y));
+    const right = Math.max(...members.map((node) => node.position.x + computeNodeWidth(node, display.showPhotos)));
+    const bottom = Math.max(...members.map((node) => node.position.y + computeNodeHeight(node, display)));
+    void fitBounds({ x, y, width: right - x, height: bottom - y }, { duration: motionMs(300), padding: 0.23 });
+  }, [selectedBranchRootId, teamViewRootId, getViewport, setTeamView, storeNodes, storeEdges, collapsedNodeIds, theme, fitBounds]);
+
+  const exitTeam = () => {
+    setTeamView(null);
+    const previous = beforeTeamView.current;
+    beforeTeamView.current = null;
+    if (previous) void setViewport(previous, { duration: motionMs(300) });
+  };
+
   const createBranchPage = useCallback(async () => {
     if (!selectedBranchRootId) return;
     const frameId = await addFrameForBranch(selectedBranchRootId);
@@ -1480,7 +1506,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         });
       }
       if (childCount > 0) {
-        items.push({
+        if (nodeId !== teamViewRootId) items.push({
           label: isCollapsed ? "Déplier la branche" : "Replier la branche",
           hint: `${teamCount} membre${teamCount > 1 ? "s" : ""}`,
           separator: true,
@@ -1561,6 +1587,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     duplicateNode,
     deleteNode,
     removeEdge,
+    teamViewRootId,
     toggleCollapsed,
     expandAll,
     applyAutoLayout,
@@ -1749,13 +1776,26 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
             const id = selectedMemberIds[0];
             if (id) duplicateNode(id);
           }}
-          onOpenInspector={() => {
-            window.requestAnimationFrame(() => {
-              document.querySelector<HTMLInputElement>("[data-org-node-name-input]")?.focus();
-            });
+          docked={dockSelection}
+          onOpenInspector={() => onEditSelection?.("role")}
+          onAddChild={() => {
+            const id = selectedMemberIds[0];
+            if (id) {
+              addNode(id);
+              onEditSelection?.("name");
+            }
           }}
+          onFocusTeam={selectedBranchRootId && selectedBranchRootId !== teamViewRootId ? focusTeam : undefined}
           onCreateBranchPage={selectedBranchRootId ? createBranchPage : undefined}
         />
+        {teamRoot && (
+          <Panel position="top-center" className="max-w-[calc(100%_-_2rem)]">
+            <div className="flex items-center gap-2 rounded-full border border-primary-300 bg-white px-2 py-1 pl-3 text-xs text-primary-900 shadow dark:border-primary-700 dark:bg-zinc-900 dark:text-primary-100">
+              <span className="truncate">Équipe de {teamRoot.data.name || "ce membre"}</span>
+              <button type="button" onClick={exitTeam} className="shrink-0 rounded-full px-2 py-1.5 font-semibold hover:bg-primary-100 focus-visible:outline-2 focus-visible:outline-primary-500 dark:hover:bg-primary-950">Tout afficher</button>
+            </div>
+          </Panel>
+        )}
         <Controls showInteractive={false} />
         <MiniMap
           pannable

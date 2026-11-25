@@ -1,6 +1,6 @@
 # Roadmap produit — prochaines itérations
 
-Cette liste privilégie la collaboration d'équipe, la fiabilité des livrables et la simplicité pour une équipe marketing. Elle complète `ROADMAP_PAGES.md`.
+Cette liste privilégie la collaboration d'équipe, la fiabilité des livrables et la simplicité pour une équipe marketing. Elle complète `ROADMAP_PAGES.md`. Le dernier [suivi de développement](SUIVI_DEVELOPPEMENT.md) détaille les corrections et la recette.
 
 ## Priorité équipe — Collaboration en direct
 
@@ -21,12 +21,15 @@ Cette liste privilégie la collaboration d'équipe, la fiabilité des livrables 
 
 ## P0 — Faire du PDF la référence fidèle
 
+- [x] PDF à diffuser par défaut et PDF de travail sur choix explicite. Sélection de pages pour le PDF et le ZIP Web.
+
 - [x] Contrôle pré-export local : cartes hors page, pages vides, chevauchements, liens entre pages, champs incomplets, branches repliées et lisibilité.
 - [x] Actions depuis les alertes : rejoindre la page, sélectionner les cartes concernées et déplier les branches masquées.
 - [ ] Créer une variante optimisée depuis le canvas : dupliquer la page avant tout rangement, jamais déplacer les cartes depuis l’export.
 - [x] Placement PDF exact des pages explicites : conserver les espaces blancs et les décalages voulus dans la feuille, sans recentrage automatique ; choix réversible « Préserver / Ajuster » et compatibilité des anciens fichiers.
 - [x] Aperçu exact du PDF avant téléchargement, généré par le moteur final et valable pour le vectoriel, les portraits et les pages multiples.
 - [x] Parcours d’export épuré : destination en premier, options contextuelles uniquement, contrôle compact et une seule action « Prévisualiser le PDF » avant téléchargement.
+- [x] Enfermer le focus dans les réglages et l’aperçu PDF, puis le rendre au bouton Exporter. Expliquer que la source intégrée contient aussi les données masquées.
 - [ ] Tests visuels de référence pour les six styles de cartes, l'A4 standard et les formats grand format avancés.
 
 **Preuve client attendue :** aucune carte perdue, déplacée ou illisible ne doit être découverte après téléchargement.
@@ -45,6 +48,14 @@ Cette liste privilégie la collaboration d'équipe, la fiabilité des livrables 
 
 ## P2 — Accélérer la mise en forme
 
+- [x] Recherche commune des membres et pages, avec accès clavier et barre compacte.
+- [x] Ajout direct de subordonné et vue d’équipe depuis la bulle de carte.
+- [x] Importer plusieurs portraits depuis l’annuaire avec aperçu des associations.
+
+- [x] Réorganiser le panneau Propriétés selon la sélection et les tâches fréquentes. Réunir les contrôles d’image et aligner les interrupteurs.
+- [ ] Observer des utilisateurs marketing sur la recherche de trois réglages secondaires et relever les hésitations ou les erreurs de destination.
+
+- [x] Mesurer les dimensions des cartes affichées pour ranger et estimer la lisibilité. Écarter les résultats d’un placement calculé sur un document modifié entre-temps.
 - [x] Bulle contextuelle des cartes : couleurs du document, couleur libre, duplication et accès direct à la fiche.
 - [x] Bulle de sélection multiple : aligner sur les six axes et répartir à espace égal horizontalement ou verticalement.
 - [x] Opérations de groupe atomiques : un déplacement, un alignement ou une répartition s'annule en une seule étape.
@@ -70,7 +81,7 @@ Références de conception consultées : [sélection multiple et propriétés da
 
 - [ ] Preset avancé « Affiche A3 » — différé à la demande du produit ; ne pas le remettre dans l'interface principale pour le moment.
 - [x] « Page de pôle » à partir d'un responsable sélectionné : action directe dans la bulle et le menu contextuel, copie indépendante de la branche, rangement dans une nouvelle page et annulation complète.
-- [ ] Preset « Une page par direction » avec génération assistée et aperçu avant application.
+- [x] « Une page par direction » avec génération assistée et aperçu avant application.
 - [ ] Preset de diffusion anonymisée masquant e-mails, téléphones et photos sans supprimer les données.
 
 ### Principes retenus pour les résultats métier
@@ -88,7 +99,8 @@ Références de conception consultées : [sélection multiple et propriétés da
 - [x] Présenter arrivées, départs, changements de poste, de pôle, de coordonnées, de responsable et de rattachements fonctionnels.
 - [x] Prévisualiser un import CSV avant application : effectifs, racines, responsables, anomalies, choix explicite du rangement et remplacement annulable.
 - [x] Ouvrir directement un `.xlsx` : choix de feuille, ligne d’en-tête, mapping des colonnes et lecture 100 % locale.
-- [ ] Accepter ou ignorer les changements par groupe, avec annulation complète.
+- [x] Protéger le brouillon lors de l’enregistrement ou du remplacement du document et permettre d’annuler un import SmartArt.
+- [x] Appliquer les changements et arrivées sélectionnés depuis un fichier Excel ou CSV en un lot annulable. Les personnes absentes du fichier sont signalées et conservées.
 
 **Preuve client attendue :** mettre à jour l'organigramme mensuel sans contrôle manuel ligne par ligne.
 

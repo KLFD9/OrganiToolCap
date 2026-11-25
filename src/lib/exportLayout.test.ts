@@ -36,6 +36,15 @@ describe("contentBounds", () => {
     expect(bounds.height).toBeCloseTo(CARD_HEIGHT * 1.12, 5);
   });
 
+  it("mesure la hauteur des informations visibles pour estimer la lisibilité", () => {
+    const [node] = nodesAt([[0, 0]]);
+    node.data.department = "Marketing";
+    node.data.email = "a@example.test";
+    expect(contentBounds([node]).height).toBeCloseTo((CARD_HEIGHT + 22 + 34) * 1.12);
+    expect(contentBounds([node], { showDepartments: false, showEmails: false }).height)
+      .toBeCloseTo(CARD_HEIGHT * 1.12);
+  });
+
   it("gère un organigramme vide sans division par zéro", () => {
     expect(contentBounds([]).width).toBeGreaterThan(0);
   });

@@ -1,3 +1,4 @@
+import { localImageSource } from "../lib/localImage";
 import { useState } from "react";
 import { NodeResizer, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
 import { Bold, Italic, Pencil, Trash2 } from "lucide-react";
@@ -70,7 +71,7 @@ function PageElementImpl({ data, selected }: NodeProps & { data: PageElementData
       ) : (
         <div onDoubleClick={() => { setDraft(element.value); setEditing(true); }} className="h-full w-full overflow-hidden whitespace-pre-wrap break-words p-1" style={{ color: textColor, fontSize: element.fontSize ?? 12, fontWeight: element.bold ? 700 : 400, fontStyle: element.italic ? "italic" : "normal", lineHeight: 1.2 }}>{element.value}</div>
       ) : (
-        <img src={element.value} alt="Élément de page" draggable={false} className="h-full w-full object-contain" />
+        <img src={localImageSource(element.value)} alt="Élément de page" draggable={false} className="h-full w-full object-contain" />
       )}
     </div>
   );

@@ -22,6 +22,8 @@ export interface CsvImportResult {
   edges: OrgEdge[];
   /** Avertissements non bloquants : responsable introuvable, doublons, lignes ignorées. */
   warnings: string[];
+  ambiguousManagerTargets?: string[];
+  unresolvedManagers?: Record<string, { reference: string; warning: string }>;
 }
 
 export type PeopleColumnKey = "name" | "role" | "department" | "email" | "phone" | "manager";
@@ -132,6 +134,8 @@ export function importPeopleRows(
   const sourceRows = new Map<number, { row: string[]; id: string }>();
   const byName = new Map<string, string>();
   const byEmail = new Map<string, string>();
+  const duplicateNames = new Set<string>();
+  const duplicateEmails = new Set<string>();
 
   const cellAt = (row: string[], index: number | undefined): string | undefined => {
     if (index === undefined) return undefined;
@@ -150,11 +154,16 @@ export function importPeopleRows(
     const email = cellAt(row, columns.email);
     const nameKey = normalize(name);
     if (byName.has(nameKey)) {
+      duplicateNames.add(nameKey);
       warnings.push(`Doublon de nom « ${name} » : les rattachements utiliseront la première occurrence.`);
     } else {
       byName.set(nameKey, id);
     }
-    if (email) byEmail.set(normalize(email), id);
+    if (email) {
+      const emailKey = email.trim().toLowerCase();
+      if (byEmail.has(emailKey)) duplicateEmails.add(emailKey);
+      byEmail.set(emailKey, id);
+    }
 
     sourceRows.set(dataIndex, { row, id });
     nodes.push({
@@ -173,14 +182,20 @@ export function importPeopleRows(
   if (nodes.length === 0) throw new CsvFormatError("Aucune personne valide trouvée dans le fichier.");
 
   const edges: OrgEdge[] = [];
+  const ambiguousManagerTargets: string[] = [];
+  const unresolvedManagers: NonNullable<CsvImportResult["unresolvedManagers"]> = {};
   for (const [dataIndex, source] of sourceRows) {
     const manager = cellAt(source.row, columns.manager);
     if (!manager) continue;
     const sourceLine = headerRowIndex + dataIndex + 2;
-    const key = normalize(manager);
-    const managerId = manager.includes("@") ? byEmail.get(key) : byName.get(key);
+    const byAddress = manager.includes("@");
+    const key = byAddress ? manager.trim().toLowerCase() : normalize(manager);
+    const managerId = byAddress ? byEmail.get(key) : byName.get(key);
+    if ((byAddress ? duplicateEmails : duplicateNames).has(key)) ambiguousManagerTargets.push(source.id);
     if (!managerId) {
-      warnings.push(`Responsable « ${manager} » introuvable (ligne ${sourceLine}) : nœud laissé sans rattachement.`);
+      const warning = `Responsable « ${manager} » introuvable (ligne ${sourceLine}) : nœud laissé sans rattachement.`;
+      warnings.push(warning);
+      unresolvedManagers[source.id] = { reference: manager, warning };
       continue;
     }
     if (managerId === source.id) {
@@ -196,7 +211,7 @@ export function importPeopleRows(
     edges.push({ id: `import-edge-${dataIndex + 1}`, source: managerId, target: source.id });
   }
 
-  return { nodes, edges, warnings };
+  return { nodes, edges, warnings, ...(ambiguousManagerTargets.length ? { ambiguousManagerTargets } : {}), ...(Object.keys(unresolvedManagers).length ? { unresolvedManagers } : {}) };
 }
 
 /**

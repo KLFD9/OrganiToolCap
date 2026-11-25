@@ -16,10 +16,10 @@ import {
   type PageElement,
 } from "../types/orgchart";
 import { createEmptyChart } from "../templates/blank";
-import { computeNodeHeight } from "../lib/nodeStyle";
+import { computeNodeHeight, computeNodeWidth } from "../lib/nodeStyle";
 import { layoutWithElk } from "../lib/elkLayout";
 import { CARD_HEIGHT, CARD_WIDTH, layoutCompact } from "../lib/compactLayout";
-import { computeDescendants, computeHiddenNodeIds, revealNodeInCollapsedBranches, wouldCreateHierarchyCycle } from "../lib/hierarchy";
+import { computeDescendants, computeHiddenNodeIds, directionRoots, revealNodeInCollapsedBranches, wouldCreateHierarchyCycle } from "../lib/hierarchy";
 import {
   availableAreaForSetup,
   chromeOffsetsForSetup,
@@ -32,6 +32,7 @@ import {
   defaultFrameName,
   FRAME_GAP_PX,
   frameRectPx,
+  frameSizePx,
   nextFramePosition,
   nodesBounds,
 } from "../lib/frames";
@@ -50,6 +51,22 @@ interface HistorySnapshot {
   edges: OrgEdge[];
   layout: OrgChartFile["layout"];
   frames: OrgFrame[];
+}
+
+export function hasSameDocument(a: HistorySnapshot, b: HistorySnapshot): boolean {
+  return a.meta === b.meta &&
+    a.templateId === b.templateId &&
+    a.theme === b.theme &&
+    a.nodes === b.nodes &&
+    a.edges === b.edges &&
+    a.layout === b.layout &&
+    a.frames === b.frames;
+}
+
+interface DirectionPagesPreview {
+  teams: Array<{ id: string; name: string; count: number; fits: boolean }>;
+  overviewBlocked: boolean;
+  apply: (selectedIds: string[]) => string[] | null;
 }
 
 const MAX_HISTORY = 50;
@@ -71,6 +88,9 @@ interface OrgChartState {
   selectedFrameId: string | null;
   /** Branches repliées (état de vue, non persisté dans le fichier). */
   collapsedNodeIds: string[];
+  /** Vue temporaire, absente de l’historique et du fichier. */
+  teamViewRootId: string | null;
+  setTeamView: (rootId: string | null) => void;
   /** Cadre de page visible dans le canvas (état de vue, non persisté). */
   pageGuide: boolean;
 
@@ -94,7 +114,8 @@ interface OrgChartState {
    */
   applyCollaborativeFile: (file: OrgChartFile, resetFileHandle?: boolean) => void;
   toFile: () => OrgChartFile;
-  markSaved: (handle?: FileSystemFileHandle) => void;
+  markSaved: (handle?: FileSystemFileHandle, snapshot?: HistorySnapshot) => void;
+  applyPeopleChanges: (snapshot: HistorySnapshot, changes: Pick<HistorySnapshot, "nodes" | "edges">) => boolean;
 
   // -- méta --
   setTitle: (title: string) => void;
@@ -193,6 +214,7 @@ interface OrgChartState {
    * du sous-arbre du responsable, rangée automatiquement dans la zone utile.
    */
   addFrameForBranch: (rootId: string) => Promise<string | undefined>;
+  prepareDirectionPages: (rootIds: string[]) => Promise<DirectionPagesPreview>;
   /** Range le contenu d'une page (arbre vertical) dans sa zone utile. */
   arrangeFrame: (frameId: string) => Promise<void>;
 }
@@ -216,6 +238,32 @@ function pushHistory(s: OrgChartState): Pick<OrgChartState, "past" | "future"> {
 }
 
 
+function copyBranch(s: HistorySnapshot, rootId: string): { nodes: OrgNode[]; edges: OrgEdge[] } {
+  const branchIds = computeDescendants(s.edges, rootId);
+  branchIds.add(rootId);
+  const idMap = new Map<string, string>();
+  const nodes = s.nodes.filter((node) => branchIds.has(node.id)).map((node) => {
+    const id = generateId("node");
+    idMap.set(node.id, id);
+    return { ...node, id, data: { ...node.data }, styleOverride: node.styleOverride && { ...node.styleOverride } };
+  });
+  const edges = s.edges.flatMap((edge) => {
+    const source = idMap.get(edge.source);
+    const target = idMap.get(edge.target);
+    return source && target ? [{ id: generateId("edge"), source, target, ...(edge.kind ? { kind: edge.kind } : {}) }] : [];
+  });
+  return { nodes, edges };
+}
+
+function cardBounds(nodes: OrgNode[], theme: OrgTheme) {
+  const bounds = nodesBounds(nodes);
+  if (!bounds) return undefined;
+  const display = resolveDisplay(theme);
+  const right = Math.max(...nodes.map((node) => node.position.x + computeNodeWidth(node, display.showPhotos)));
+  const bottom = Math.max(...nodes.map((node) => node.position.y + computeNodeHeight(node, display)));
+  return { ...bounds, width: right - bounds.x, height: bottom - bounds.y };
+}
+
 const initialChart = createEmptyChart();
 
 export const useOrgChartStore = create<OrgChartState>((set, get) => ({
@@ -232,6 +280,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
   selectedNodeIds: [],
   selectedFrameId: initialChart.frames?.[0]?.id ?? null,
   collapsedNodeIds: [],
+  teamViewRootId: null,
   pageGuide: true,
 
   past: [],
@@ -252,6 +301,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
       };
       return {
         ...previous,
+        teamViewRootId: previous.nodes.some((node) => node.id === s.teamViewRootId) ? s.teamViewRootId : null,
         past: s.past.slice(0, -1),
         future: [current, ...s.future].slice(0, MAX_HISTORY),
         isDirty: true,
@@ -284,6 +334,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
       };
       return {
         ...next,
+        teamViewRootId: next.nodes.some((node) => node.id === s.teamViewRootId) ? s.teamViewRootId : null,
         past: [...s.past, current].slice(-MAX_HISTORY),
         future: s.future.slice(1),
         isDirty: true,
@@ -313,6 +364,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
         selectedNodeIds: [],
         selectedFrameId: normalized.frames?.[0]?.id ?? null,
         collapsedNodeIds: [],
+        teamViewRootId: null,
         past: [],
         future: [],
       };
@@ -337,6 +389,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
         selectedNodeIds: [],
         selectedFrameId: normalized.frames?.[0]?.id ?? null,
         collapsedNodeIds: [],
+        teamViewRootId: null,
       };
     }),
 
@@ -363,6 +416,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
         collapsedNodeIds: s.collapsedNodeIds.filter((id) =>
           normalized.nodes.some((node) => node.id === id),
         ),
+        teamViewRootId: !resetFileHandle && normalized.nodes.some((node) => node.id === s.teamViewRootId) ? s.teamViewRootId : null,
         pageGuide: s.pageGuide,
         past: [],
         future: [],
@@ -385,8 +439,26 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
     };
   },
 
-  markSaved: (handle) =>
-    set((s) => ({ isDirty: false, fileHandle: handle ?? s.fileHandle })),
+  markSaved: (handle, snapshot) =>
+    set((s) => {
+      if (snapshot && !hasSameDocument(s, snapshot)) return s;
+      return { isDirty: false, fileHandle: handle ?? s.fileHandle };
+    }),
+
+  applyPeopleChanges: (snapshot, changes) => {
+    const state = get();
+    if (!hasSameDocument(snapshot, state)) return false;
+    if (changes.nodes !== state.nodes || changes.edges !== state.edges) {
+      set({
+        ...pushHistory(state),
+        nodes: changes.nodes,
+        edges: changes.edges,
+        isDirty: true,
+        meta: { ...state.meta, updatedAt: new Date().toISOString() },
+      });
+    }
+    return true;
+  },
 
   setTitle: (title) =>
     set((s) => {
@@ -632,6 +704,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
       edges: s.edges.filter((e) => e.source !== id && e.target !== id),
       selectedNodeIds: s.selectedNodeIds.filter((sid) => sid !== id),
       collapsedNodeIds: s.collapsedNodeIds.filter((cid) => cid !== id),
+      teamViewRootId: s.teamViewRootId === id ? null : s.teamViewRootId,
       isDirty: true,
       meta: { ...s.meta, updatedAt: new Date().toISOString() },
     })),
@@ -647,6 +720,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
         edges: s.edges.filter((e) => !idSet.has(e.source) && !idSet.has(e.target)),
         selectedNodeIds: s.selectedNodeIds.filter((sid) => !idSet.has(sid)),
         collapsedNodeIds: s.collapsedNodeIds.filter((cid) => !idSet.has(cid)),
+      teamViewRootId: s.teamViewRootId && idSet.has(s.teamViewRootId) ? null : s.teamViewRootId,
         isDirty: true,
         meta: { ...s.meta, updatedAt: new Date().toISOString() },
       };
@@ -796,8 +870,16 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
 
   applyAutoLayout: async () => {
     const s = get();
-    const laidOut = await layoutWithElk(s.nodes, s.edges, s.layout.direction);
-    set({ ...pushHistory(s), nodes: laidOut, layout: { ...s.layout, mode: "tree" }, isDirty: true });
+    const laidOut = await layoutWithElk(s.nodes, s.edges, s.layout.direction, resolveDisplay(s.theme));
+    const current = get();
+    if (!hasSameDocument(s, current)) return;
+    set({
+      ...pushHistory(current),
+      nodes: laidOut,
+      layout: { ...current.layout, mode: "tree" },
+      isDirty: true,
+      meta: { ...current.meta, updatedAt: new Date().toISOString() },
+    });
   },
 
   applyAutoLayoutForPage: async () => {
@@ -817,10 +899,11 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
     });
 
     const { optimizeLayoutForPage } = await import("../lib/exportLayout");
-    const best = (await optimizeLayoutForPage(visibleNodes, visibleEdges, s.layout, avail))[0];
+    const best = (await optimizeLayoutForPage(visibleNodes, visibleEdges, s.layout, avail, resolveDisplay(s.theme)))[0];
 
     const posById = new Map(best.nodes.map((n) => [n.id, n.position]));
-    const current = get(); // l'état a pu changer pendant le calcul elk
+    const current = get();
+    if (!hasSameDocument(s, current) || current.collapsedNodeIds !== s.collapsedNodeIds) return;
     set({
       ...pushHistory(current),
       nodes: current.nodes.map((n) => {
@@ -835,7 +918,7 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
 
   applyCompactLayout: () => {
     const s = get();
-    const { nodes } = layoutCompact(s.nodes, s.edges);
+    const { nodes } = layoutCompact(s.nodes, s.edges, resolveDisplay(s.theme));
     set({
       ...pushHistory(s),
       nodes,
@@ -863,6 +946,9 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
     set((s) => ({
       selectedNodeIds: id ? [id] : [],
       selectedFrameId: null,
+      teamViewRootId: id && s.teamViewRootId && id !== s.teamViewRootId && !computeDescendants(s.edges, s.teamViewRootId).has(id)
+        ? null
+        : s.teamViewRootId,
       collapsedNodeIds: id
         ? revealNodeInCollapsedBranches(s.collapsedNodeIds, s.edges, id)
         : s.collapsedNodeIds,
@@ -884,7 +970,14 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
       // store → edges → store.
       return unchanged ? s : { selectedNodeIds: [...ids], selectedFrameId };
     }),
-  selectFrame: (id) => set({ selectedFrameId: id, selectedNodeIds: [] }),
+  selectFrame: (id) => set({ selectedFrameId: id, selectedNodeIds: [], ...(id ? { teamViewRootId: null } : {}) }),
+
+  setTeamView: (rootId) =>
+    set((s) => {
+      if (!rootId) return { teamViewRootId: null };
+      if (!s.nodes.some((node) => node.id === rootId) || computeDescendants(s.edges, rootId).size === 0) return s;
+      return { teamViewRootId: rootId, selectedNodeIds: [rootId], selectedFrameId: null };
+    }),
 
   toggleCollapsed: (id) =>
     set((s) => {
@@ -1108,32 +1201,11 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
     const root = s.nodes.find((n) => n.id === rootId);
     if (!root) return undefined;
 
-    const branchIds = new Set([rootId, ...computeDescendants(s.edges, rootId)]);
-    const branchNodes = s.nodes.filter((n) => branchIds.has(n.id));
-    const branchEdges = s.edges.filter((e) => branchIds.has(e.source) && branchIds.has(e.target));
+    const { nodes: copies, edges: copiedEdges } = copyBranch(s, rootId);
+    const laidOut = await layoutWithElk(copies, copiedEdges, "TB", resolveDisplay(s.theme));
 
-    // Copie du sous-arbre, rangée en arbre vertical
-    const idMap = new Map<string, string>();
-    const copies: OrgNode[] = branchNodes.map((n) => {
-      const cloneId = generateId("node");
-      idMap.set(n.id, cloneId);
-      return {
-        ...n,
-        id: cloneId,
-        data: { ...n.data },
-        styleOverride: n.styleOverride ? { ...n.styleOverride } : undefined,
-      };
-    });
-    const copiedEdges: OrgEdge[] = branchEdges.map((e) => ({
-      id: generateId("edge"),
-      source: idMap.get(e.source)!,
-      target: idMap.get(e.target)!,
-      ...(e.kind ? { kind: e.kind } : {}),
-    }));
-    const laidOut = await layoutWithElk(copies, copiedEdges, "TB");
-
-    // L'état a pu changer pendant le calcul elk : on repart du présent
     const current = get();
+    if (!hasSameDocument(s, current)) return undefined;
     const sourcePage = current.layout.page ?? DEFAULT_PAGE;
     const framePage: PageSetup = { ...sourcePage, placement: "exact" };
     const frameId = generateId("frame");
@@ -1186,6 +1258,79 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
     return frameId;
   },
 
+  prepareDirectionPages: async (rootIds) => {
+    const source = get();
+    const selection = new Set(rootIds);
+    const framePage: PageSetup = { ...(source.layout.page ?? DEFAULT_PAGE), placement: "exact" };
+    const display = resolveDisplay(source.theme);
+    const content = cardBounds(source.nodes, source.theme);
+    const overviewPage: PageSetup = { ...framePage, placement: "fit" };
+    const overview = frameSizePx(overviewPage);
+    const overviewBlocked = !source.frames.length && Boolean(
+      content && (content.width > overview.width || content.height > overview.height)
+    );
+    const directions = directionRoots(source.nodes, source.edges).filter((node) => selection.has(node.id));
+    const branches = await Promise.all(directions.map(async (direction) => {
+      const branch = copyBranch(source, direction.id);
+      const name = direction.data.name.trim() || "Direction sans nom";
+      const chrome = { title: name, footer: source.meta.footer, logoUrl: source.theme.logoUrl, secondaryLogoUrl: source.theme.secondaryLogoUrl };
+      const offsets = chromeOffsetsForSetup(framePage, chrome);
+      const area = availableAreaForSetup(framePage, chrome);
+      const fitsArea = (bounds: ReturnType<typeof cardBounds>) => Boolean(
+        bounds && bounds.width * COMFORT_MM_PER_PX <= area.width && bounds.height * COMFORT_MM_PER_PX <= area.height
+      );
+      let nodes = layoutCompact(branch.nodes, branch.edges, display).nodes;
+      let bounds = cardBounds(nodes, source.theme);
+      if (!fitsArea(bounds)) {
+        // Conserver l’échelle de lecture et tenter un arbre horizontal pour les branches profondes.
+        nodes = await layoutWithElk(branch.nodes, branch.edges, "LR", display);
+        bounds = cardBounds(nodes, source.theme);
+      }
+      return { id: direction.id, name, nodes, bounds, topOffset: offsets.topOffset, edges: branch.edges, fits: fitsArea(bounds) };
+    }));
+
+    return {
+      teams: branches.map((branch) => ({ id: branch.id, name: branch.name, count: branch.nodes.length, fits: branch.fits })),
+      overviewBlocked,
+      apply: (selectedIds) => {
+        const current = get();
+        if (!hasSameDocument(source, current)) return null;
+        const included = new Set(selectedIds);
+        const fitting = branches.filter((branch) => branch.fits && included.has(branch.id));
+        if (!fitting.length || overviewBlocked) return [];
+        const frames = [...current.frames];
+        const nodes = [...current.nodes];
+        const edges = [...current.edges];
+        const added: string[] = [];
+        if (!frames.length && content) {
+          frames.push({
+            id: generateId("frame"), name: "Organigramme source", page: overviewPage,
+            position: nextFramePosition([], overviewPage, content),
+          });
+        }
+        for (const branch of fitting) {
+          const position = nextFramePosition(frames, framePage);
+          if (content) position.x = Math.max(position.x, content.x + content.width + FRAME_GAP_PX);
+          const bounds = branch.bounds!;
+          const dx = position.x + framePage.margin / COMFORT_MM_PER_PX - bounds.x;
+          const dy = position.y + branch.topOffset / COMFORT_MM_PER_PX - bounds.y;
+          const id = generateId("frame");
+          frames.push({ id, name: branch.name, position, page: framePage, meta: { title: branch.name } });
+          nodes.push(...branch.nodes.map((node) => ({
+            ...node, position: { x: node.position.x + dx, y: node.position.y + dy },
+          })));
+          edges.push(...branch.edges);
+          added.push(id);
+        }
+        set({
+          ...pushHistory(current), frames, nodes, edges, pageGuide: true, isDirty: true,
+          meta: { ...current.meta, updatedAt: new Date().toISOString() },
+        });
+        return added;
+      },
+    };
+  },
+
   arrangeFrame: async (frameId) => {
     const s = get();
     const frame = s.frames.find((f) => f.id === frameId);
@@ -1198,12 +1343,12 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
     const members = s.nodes.filter((n) => memberIds.has(n.id));
     const memberEdges = s.edges.filter((e) => memberIds.has(e.source) && memberIds.has(e.target));
 
-    const laidOut = await layoutWithElk(members, memberEdges, "TB");
+    const laidOut = await layoutWithElk(members, memberEdges, "TB", resolveDisplay(s.theme));
 
     // Recale le résultat dans la zone utile de la feuille
     const current = get();
-    const liveFrame = current.frames.find((f) => f.id === frameId);
-    if (!liveFrame) return;
+    if (!hasSameDocument(s, current)) return;
+    const liveFrame = frame;
     const offsets = chromeOffsetsForSetup(liveFrame.page, {
       title: liveFrame.meta?.title ?? current.meta.title,
       footer: current.meta.footer,

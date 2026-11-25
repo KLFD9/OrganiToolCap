@@ -22,8 +22,7 @@ export interface PageGuideData extends Record<string, unknown> {
   hasHeader: boolean;
   hasFooter: boolean;
   label: string;
-  fontPt: number;
-  rating: ReadabilityRating;
+  readability?: { fontPt: number; rating: ReadabilityRating };
   dark: boolean;
   /**
    * Nom de la page (mode multi-pages) : affiché en tête d'étiquette et
@@ -69,8 +68,7 @@ function PageGuideImpl({ data }: NodeProps & { data: PageGuideData }) {
     hasHeader,
     hasFooter,
     label,
-    fontPt,
-    rating,
+    readability,
     dark,
     frameName,
     frameColor,
@@ -78,7 +76,6 @@ function PageGuideImpl({ data }: NodeProps & { data: PageGuideData }) {
     isSelected,
     onSelect,
   } = data;
-  const ratingStyle = RATING_STYLE[rating];
   const isFrame = frameName !== undefined;
 
   return (
@@ -117,12 +114,16 @@ function PageGuideImpl({ data }: NodeProps & { data: PageGuideData }) {
           </button>
         )}
         <span>{label}</span>
-        <span
-          className="rounded-full px-2.5 py-0.5 font-bold"
-          style={{ background: ratingStyle.chip, color: ratingStyle.text }}
-        >
-          texte ≈ {fontPt} pt · {RATING_LABEL[rating]}
-        </span>
+        {readability ? (
+          <span
+            className="rounded-full px-2.5 py-0.5 font-bold"
+            style={{ background: RATING_STYLE[readability.rating].chip, color: RATING_STYLE[readability.rating].text }}
+          >
+            texte ≈ {readability.fontPt} pt · {RATING_LABEL[readability.rating]}
+          </span>
+        ) : (
+          <span>Page vide</span>
+        )}
       </div>
 
       {/* Feuille */}

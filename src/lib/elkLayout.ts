@@ -1,6 +1,6 @@
 import type ELKType from "elkjs/lib/elk.bundled.js";
-import { hierarchyEdges, type OrgEdge, type OrgNode } from "../types/orgchart";
-import { computeNodeWidth } from "./nodeStyle";
+import { hierarchyEdges, resolveDisplay, type OrgDisplayOptions, type OrgEdge, type OrgNode } from "../types/orgchart";
+import { computeNodeHeight, computeNodeWidth } from "./nodeStyle";
 
 // elkjs pèse ~1,4 Mo : chargé à la demande au premier « Ranger automatiquement »
 // pour ne pas alourdir le bundle initial.
@@ -13,12 +13,11 @@ async function getElk(): Promise<InstanceType<typeof ELKType>> {
   return elkInstance;
 }
 
-const NODE_HEIGHT = 110;
-
 export async function layoutWithElk(
   nodes: OrgNode[],
   edges: OrgEdge[],
-  direction: "TB" | "LR"
+  direction: "TB" | "LR",
+  display: OrgDisplayOptions = resolveDisplay({})
 ): Promise<OrgNode[]> {
   const elkGraph = {
     id: "root",
@@ -31,8 +30,8 @@ export async function layoutWithElk(
     },
     children: nodes.map((n) => ({
       id: n.id,
-      width: computeNodeWidth(n),
-      height: NODE_HEIGHT,
+      width: computeNodeWidth(n, display.showPhotos),
+      height: computeNodeHeight(n, display),
     })),
     // Les liens pointillés (fonctionnels) ne contraignent pas la mise en page
     edges: hierarchyEdges(edges).map((e) => ({

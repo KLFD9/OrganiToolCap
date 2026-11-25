@@ -1,4 +1,4 @@
-import { NodeToolbar, Position } from "@xyflow/react";
+import { NodeToolbar, Panel, Position } from "@xyflow/react";
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -14,12 +14,15 @@ import {
   FilePlus2,
   Palette,
   PanelRightOpen,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import type { OrgTheme } from "../types/orgchart";
 import type { SelectionLayoutAction } from "../lib/selectionLayout";
 
 interface SelectionToolbarProps {
   nodeIds: string[];
+  docked?: boolean;
   theme: OrgTheme;
   themeMode: "light" | "dark";
   onArrange: (action: SelectionLayoutAction) => void;
@@ -27,6 +30,8 @@ interface SelectionToolbarProps {
   onDuplicate: () => void;
   onOpenInspector: () => void;
   onCreateBranchPage?: () => void;
+  onAddChild: () => void;
+  onFocusTeam?: () => void;
   arrangeDisabledReason?: string;
   distributionDisabledReasons?: Partial<Record<"distribute-x" | "distribute-y", string>>;
 }
@@ -47,6 +52,7 @@ const DISTRIBUTE_ACTIONS = [
 
 export function SelectionToolbar({
   nodeIds,
+  docked = false,
   theme,
   themeMode,
   onArrange,
@@ -54,6 +60,8 @@ export function SelectionToolbar({
   onDuplicate,
   onOpenInspector,
   onCreateBranchPage,
+  onAddChild,
+  onFocusTeam,
   arrangeDisabledReason,
   distributionDisabledReasons,
 }: SelectionToolbarProps) {
@@ -63,28 +71,28 @@ export function SelectionToolbar({
   const colors = [...new Set([theme.accent, ...theme.palette])].slice(0, 5);
   const dark = themeMode === "dark";
   const dividerClass = dark ? "bg-zinc-700" : "bg-zinc-200";
-  const buttonClass = `selection-toolbar-action flex h-8 items-center justify-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+  const buttonClass = `selection-toolbar-action flex min-h-9 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
     dark ? "text-zinc-200 hover:bg-zinc-800" : "text-zinc-700 hover:bg-zinc-100"
   }`;
 
-  return (
-    <NodeToolbar nodeId={nodeIds} isVisible position={Position.Top} offset={14} className="nodrag nopan nowheel">
+  const actions = (
       <div
         role="toolbar"
         aria-label={multiple ? `Actions pour ${nodeIds.length} cartes` : "Actions de la carte"}
-        className={`selection-toolbar-bubble flex items-center gap-1 rounded-full border p-1.5 shadow-xl backdrop-blur-xl ${
+        className={`selection-toolbar-bubble ${multiple ? "" : "selection-toolbar-card"} flex flex-wrap items-center justify-center gap-1 rounded-xl border p-1.5 shadow-xl ${
           dark
-            ? "border-white/10 bg-zinc-900/95 text-zinc-200 shadow-black/40"
-            : "border-zinc-200/90 bg-white/95 text-zinc-700 shadow-zinc-900/15"
+            ? "border-zinc-500 bg-zinc-900 text-zinc-200 shadow-black/40"
+            : "border-zinc-500 bg-white text-zinc-700 shadow-zinc-900/15"
         }`}
         onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
       >
-        <span className="selection-toolbar-context pl-2 pr-1 text-[10px] font-semibold text-zinc-400">
+        <span className="selection-toolbar-context pl-2 pr-1 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
           {multiple ? `${nodeIds.length} cartes` : "Carte"}
         </span>
         <span className={`selection-toolbar-divider mx-0.5 h-5 w-px ${dividerClass}`} />
 
-        <div className="flex items-center gap-1 px-1" aria-label="Couleur de la carte">
+        <div className="selection-toolbar-palette flex items-center gap-1 px-1" aria-label="Couleur de la carte">
           <Palette className="mr-0.5 h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
           {colors.map((color, index) => (
             <button
@@ -143,18 +151,29 @@ export function SelectionToolbar({
           </>
         ) : (
           <>
-            <button type="button" onClick={onDuplicate} className={buttonClass} title="Dupliquer la carte (Ctrl/Cmd+D)">
+            <button type="button" onClick={onAddChild} className={`${buttonClass} selection-toolbar-primary-action`} aria-label="Ajouter un subordonné" title="Ajouter un subordonné">
+              <UserPlus aria-hidden="true" className="h-3.5 w-3.5" />
+              <span className="selection-toolbar-primary-label">Ajouter un subordonné</span>
+            </button>
+            {onFocusTeam && (
+              <button type="button" onClick={onFocusTeam} className={buttonClass} aria-label="Voir cette équipe" title="Voir cette équipe">
+                <Users aria-hidden="true" className="h-3.5 w-3.5" />
+                <span className="selection-toolbar-button-label">Voir l’équipe</span>
+              </button>
+            )}
+            <button type="button" onClick={onDuplicate} aria-label="Dupliquer la carte" className={buttonClass} title="Dupliquer la carte (Ctrl/Cmd+D)">
               <Copy className="h-3.5 w-3.5" />
               <span className="selection-toolbar-button-label">Dupliquer</span>
             </button>
-            <button type="button" onClick={onOpenInspector} className={buttonClass} title="Modifier la fiche membre">
+            <button type="button" onClick={onOpenInspector} className={`${buttonClass} order-[-2]`} title="Modifier la fiche membre">
               <PanelRightOpen className="h-3.5 w-3.5" />
-              <span className="selection-toolbar-button-label">Fiche</span>
+              <span className="selection-toolbar-primary-label">Modifier la fiche</span>
             </button>
             {onCreateBranchPage && (
               <button
                 type="button"
                 onClick={onCreateBranchPage}
+                aria-label="Créer une page de pôle"
                 className={buttonClass}
                 title="Créer une page de pôle à partir de cette branche"
               >
@@ -165,7 +184,11 @@ export function SelectionToolbar({
           </>
         )}
       </div>
-    </NodeToolbar>
+  );
+  return docked ? (
+    <Panel position="bottom-center" className="nodrag nopan nowheel !mb-14 w-[calc(100%_-_1.5rem)] max-w-lg">{actions}</Panel>
+  ) : (
+    <NodeToolbar nodeId={nodeIds} isVisible position={Position.Top} offset={14} className="nodrag nopan nowheel">{actions}</NodeToolbar>
   );
 }
 
@@ -206,7 +229,7 @@ function ActionMenu({
       </summary>
       {!disabled && (
         <div
-          className={`absolute left-0 top-[calc(100%+8px)] z-50 min-w-52 rounded-xl border p-1.5 shadow-xl ${
+          className={`absolute left-0 bottom-[calc(100%+8px)] z-50 min-w-52 rounded-xl border p-1.5 shadow-xl ${
             dark ? "border-zinc-700 bg-zinc-900" : "border-zinc-200 bg-white"
           }`}
         >

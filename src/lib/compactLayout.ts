@@ -1,5 +1,5 @@
-import { isHierarchyEdge, type OrgEdge, type OrgNode } from "../types/orgchart";
-import { BASE_NODE_HEIGHT, computeNodeWidth } from "./nodeStyle";
+import { isHierarchyEdge, resolveDisplay, type OrgDisplayOptions, type OrgEdge, type OrgNode } from "../types/orgchart";
+import { BASE_NODE_HEIGHT, computeNodeHeight, computeNodeWidth } from "./nodeStyle";
 
 /**
  * Disposition « compacte » : les équipes terrain (groupes de feuilles) sont
@@ -114,11 +114,19 @@ interface SubtreeSize {
 }
 
 /** Calcule les nouvelles positions. Les positions d'origine ne sont pas mutées. */
-export function layoutCompact(nodes: OrgNode[], edges: OrgEdge[]): CompactLayoutResult {
+export function layoutCompact(
+  nodes: OrgNode[],
+  edges: OrgEdge[],
+  display: OrgDisplayOptions = resolveDisplay({})
+): CompactLayoutResult {
+  const dimensions = new Map(nodes.map((node) => [
+    node.id,
+    { width: computeNodeWidth(node, display.showPhotos), height: computeNodeHeight(node, display) },
+  ]));
   const children = buildChildrenMap(nodes, edges);
   const hasParent = new Set(
     edges
-      .filter((e) => isHierarchyEdge(e) && nodes.some((n) => n.id === e.source))
+      .filter((e) => isHierarchyEdge(e) && dimensions.has(e.source))
       .map((e) => e.target)
   );
   const roots = nodes.filter((n) => !hasParent.has(n.id));
@@ -131,21 +139,16 @@ export function layoutCompact(nodes: OrgNode[], edges: OrgEdge[]): CompactLayout
     if (cached) return cached;
     const kids = children.get(id) ?? [];
     let size: SubtreeSize;
-    const node = nodes.find((n) => n.id === id);
-    const nodeW = node ? computeNodeWidth(node) : CARD_WIDTH;
+    const { width: nodeW, height: nodeH } = dimensions.get(id)!;
 
     if (kids.length === 0) {
-      size = { width: nodeW, height: CARD_HEIGHT };
+      size = { width: nodeW, height: nodeH };
     } else if (kids.every((k) => stackedIds.has(k))) {
-      const childWidths = kids.map((kId) => {
-        const kn = nodes.find((n) => n.id === kId);
-        return kn ? computeNodeWidth(kn) : CARD_WIDTH;
-      });
-      const maxChildW = childWidths.length > 0 ? Math.max(...childWidths) : CARD_WIDTH;
+      const childSizes = kids.map(measure);
       size = {
-        width: Math.max(nodeW, STACK_INDENT + maxChildW),
-        height:
-          CARD_HEIGHT + LEVEL_GAP_Y + kids.length * CARD_HEIGHT + (kids.length - 1) * STACK_GAP_Y,
+        width: Math.max(nodeW, STACK_INDENT + Math.max(...childSizes.map((child) => child.width))),
+        height: nodeH + LEVEL_GAP_Y +
+          childSizes.reduce((sum, child) => sum + child.height, 0) + (kids.length - 1) * STACK_GAP_Y,
       };
     } else {
       const kidSizes = kids.map(measure);
@@ -153,7 +156,7 @@ export function layoutCompact(nodes: OrgNode[], edges: OrgEdge[]): CompactLayout
         kidSizes.reduce((sum, s) => sum + s.width, 0) + (kids.length - 1) * SIBLING_GAP_X;
       size = {
         width: Math.max(nodeW, rowWidth),
-        height: CARD_HEIGHT + LEVEL_GAP_Y + Math.max(...kidSizes.map((s) => s.height)),
+        height: nodeH + LEVEL_GAP_Y + Math.max(...kidSizes.map((s) => s.height)),
       };
     }
     sizes.set(id, size);
@@ -166,16 +169,15 @@ export function layoutCompact(nodes: OrgNode[], edges: OrgEdge[]): CompactLayout
   function place(id: string, x: number, y: number): void {
     const size = measure(id);
     const kids = children.get(id) ?? [];
-    const node = nodes.find((n) => n.id === id);
-    const nodeW = node ? computeNodeWidth(node) : CARD_WIDTH;
+    const { width: nodeW, height: nodeH } = dimensions.get(id)!;
 
     if (kids.length > 0 && kids.every((k) => stackedIds.has(k))) {
       // Parent aligné à gauche, pile indentée dessous
       positions.set(id, { x, y });
-      let childY = y + CARD_HEIGHT + LEVEL_GAP_Y;
+      let childY = y + nodeH + LEVEL_GAP_Y;
       for (const k of kids) {
         positions.set(k, { x: x + STACK_INDENT, y: childY });
-        childY += CARD_HEIGHT + STACK_GAP_Y;
+        childY += measure(k).height + STACK_GAP_Y;
       }
       return;
     }
@@ -185,7 +187,7 @@ export function layoutCompact(nodes: OrgNode[], edges: OrgEdge[]): CompactLayout
     let childX = x;
     for (const k of kids) {
       const kidSize = measure(k);
-      place(k, childX, y + CARD_HEIGHT + LEVEL_GAP_Y);
+      place(k, childX, y + nodeH + LEVEL_GAP_Y);
       childX += kidSize.width + SIBLING_GAP_X;
     }
   }
