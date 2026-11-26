@@ -24,9 +24,17 @@ export interface CsvImportResult {
   warnings: string[];
   ambiguousManagerTargets?: string[];
   unresolvedManagers?: Record<string, { reference: string; warning: string }>;
+  /** Métadonnées de préparation, jamais ajoutées au fichier organigramme. */
+  sourceIds?: Record<string, string>;
+  sourceLines?: Record<string, number>;
+  mappedFields?: PeopleColumnKey[];
+  managerReferences?: Record<string, string>;
+  managerSourceIds?: Record<string, string>;
+  ignoredRows?: number;
+  qualificationLabels?: string[];
 }
 
-export type PeopleColumnKey = "name" | "role" | "department" | "email" | "phone" | "manager";
+export type PeopleColumnKey = "givenName" | "familyName" | "name" | "role" | "department" | "email" | "phone" | "manager" | "id" | "managerId";
 export type PeopleColumnMapping = Partial<Record<PeopleColumnKey, number>>;
 
 /** Normalise pour comparaison : minuscules, accents retirés, espaces réduits. */
@@ -40,6 +48,10 @@ function normalize(value: string): string {
 }
 
 const COLUMN_ALIASES: Record<PeopleColumnKey, string[]> = {
+  id: ["identifiant", "id", "identifiant organitool"],
+  managerId: ["identifiant responsable", "responsable id", "manager id"],
+  givenName: ["prenom", "prenoms", "first name", "given name"],
+  familyName: ["nom de famille", "surname", "last name", "family name"],
   name: ["nom", "name", "nom complet", "prenom nom", "collaborateur", "personne"],
   role: ["poste", "role", "fonction", "title", "intitule", "intitule de poste"],
   department: ["pole", "departement", "department", "service", "equipe", "direction", "bu"],
@@ -60,7 +72,7 @@ export function detectDelimiter(headerLine: string): "," | ";" | "\t" {
 }
 
 /** Parse un CSV complet (guillemets, retours à la ligne dans les champs, CRLF) en lignes de cellules. */
-export function parseCsv(text: string, delimiter: string): string[][] {
+export function parseCsv(text: string, delimiter: string, preserveBlankRows = false): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -98,7 +110,7 @@ export function parseCsv(text: string, delimiter: string): string[][] {
   rows.push(row);
 
   // Élimine les lignes entièrement vides
-  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+  return preserveBlankRows ? rows : rows.filter((r) => r.some((c) => c.trim() !== ""));
 }
 
 export function detectPeopleColumns(header: string[]): PeopleColumnMapping {
@@ -111,6 +123,10 @@ export function detectPeopleColumns(header: string[]): PeopleColumnMapping {
       }
     }
   });
+  if (mapping.givenName !== undefined && mapping.familyName === undefined && mapping.name !== undefined && normalize(header[mapping.name]) === "nom") {
+    mapping.familyName = mapping.name;
+    delete mapping.name;
+  }
   return mapping;
 }
 
@@ -118,10 +134,11 @@ export function detectPeopleColumns(header: string[]): PeopleColumnMapping {
 export function importPeopleRows(
   rows: string[][],
   columns: PeopleColumnMapping,
-  headerRowIndex = 0
+  headerRowIndex = 0,
+  qualificationColumns: Record<number, string> = {}
 ): CsvImportResult {
-  if (columns.name === undefined) {
-    throw new CsvFormatError("Associez une colonne au champ obligatoire « Nom ».");
+  if (columns.name === undefined && columns.givenName === undefined && columns.familyName === undefined) {
+    throw new CsvFormatError("Associez une colonne « Nom complet », « Prénom » ou « Nom de famille ».");
   }
 
   const dataRows = rows.slice(headerRowIndex + 1);
@@ -136,6 +153,13 @@ export function importPeopleRows(
   const byEmail = new Map<string, string>();
   const duplicateNames = new Set<string>();
   const duplicateEmails = new Set<string>();
+  const sourceIds: Record<string, string> = {};
+  const sourceLines: Record<string, number> = {};
+  const managerReferences: Record<string, string> = {};
+  const managerSourceIds: Record<string, string> = {};
+  const bySourceId = new Map<string, string>();
+  const duplicateIds = new Set<string>();
+  let ignoredRows = 0;
 
   const cellAt = (row: string[], index: number | undefined): string | undefined => {
     if (index === undefined) return undefined;
@@ -145,17 +169,29 @@ export function importPeopleRows(
 
   dataRows.forEach((row, dataIndex) => {
     const sourceLine = headerRowIndex + dataIndex + 2;
-    const name = cellAt(row, columns.name);
+    const givenName = cellAt(row, columns.givenName);
+    const familyName = cellAt(row, columns.familyName);
+    const name = cellAt(row, columns.name) || [givenName, familyName].filter(Boolean).join(" ");
     if (!name) {
-      if (row.some((cell) => cell.trim())) warnings.push(`Ligne ${sourceLine} ignorée : nom manquant.`);
+      if (row.some((cell) => cell.trim())) {
+        ignoredRows += 1;
+        warnings.push(`Ligne ${sourceLine} ignorée : nom manquant.`);
+      }
       return;
     }
     const id = `import-${dataIndex + 1}`;
+    const sourceId = cellAt(row, columns.id);
+    sourceLines[id] = sourceLine;
+    if (sourceId) {
+      sourceIds[id] = sourceId;
+      if (bySourceId.has(sourceId)) duplicateIds.add(sourceId);
+      bySourceId.set(sourceId, id);
+    }
     const email = cellAt(row, columns.email);
     const nameKey = normalize(name);
     if (byName.has(nameKey)) {
       duplicateNames.add(nameKey);
-      warnings.push(`Doublon de nom « ${name} » : les rattachements utiliseront la première occurrence.`);
+      warnings.push(`Doublon de nom « ${name} » : utilisez l’e-mail ou l’identifiant pour les responsables.`);
     } else {
       byName.set(nameKey, id);
     }
@@ -171,10 +207,19 @@ export function importPeopleRows(
       position: { x: 0, y: (dataIndex + 1) * 140 },
       data: {
         name,
+        ...(givenName ? { givenName } : {}),
+        ...(familyName ? { familyName } : {}),
         role: cellAt(row, columns.role),
         department: cellAt(row, columns.department),
         email,
         phone: cellAt(row, columns.phone),
+        ...(() => {
+          const qualifications = Object.entries(qualificationColumns).flatMap(([index, label]) => {
+            const value = cellAt(row, Number(index));
+            return value ? [{ label, value }] : [];
+          });
+          return qualifications.length ? { qualifications } : {};
+        })(),
       },
     });
   });
@@ -185,13 +230,20 @@ export function importPeopleRows(
   const ambiguousManagerTargets: string[] = [];
   const unresolvedManagers: NonNullable<CsvImportResult["unresolvedManagers"]> = {};
   for (const [dataIndex, source] of sourceRows) {
-    const manager = cellAt(source.row, columns.manager);
+    const managerIdReference = cellAt(source.row, columns.managerId);
+    if (managerIdReference) managerSourceIds[source.id] = managerIdReference;
+    const manager = managerIdReference ?? cellAt(source.row, columns.manager);
+    managerReferences[source.id] = manager ?? "";
     if (!manager) continue;
     const sourceLine = headerRowIndex + dataIndex + 2;
     const byAddress = manager.includes("@");
     const key = byAddress ? manager.trim().toLowerCase() : normalize(manager);
-    const managerId = byAddress ? byEmail.get(key) : byName.get(key);
-    if ((byAddress ? duplicateEmails : duplicateNames).has(key)) ambiguousManagerTargets.push(source.id);
+    const managerId = managerIdReference ? bySourceId.get(managerIdReference) : byAddress ? byEmail.get(key) : byName.get(key);
+    if ((managerIdReference ? duplicateIds : byAddress ? duplicateEmails : duplicateNames).has(managerIdReference ?? key)) {
+      ambiguousManagerTargets.push(source.id);
+      warnings.push(`Ligne ${sourceLine} : responsable « ${manager} » ambigu, rattachement ignoré.`);
+      continue;
+    }
     if (!managerId) {
       const warning = `Responsable « ${manager} » introuvable (ligne ${sourceLine}) : nœud laissé sans rattachement.`;
       warnings.push(warning);
@@ -211,7 +263,7 @@ export function importPeopleRows(
     edges.push({ id: `import-edge-${dataIndex + 1}`, source: managerId, target: source.id });
   }
 
-  return { nodes, edges, warnings, ...(ambiguousManagerTargets.length ? { ambiguousManagerTargets } : {}), ...(Object.keys(unresolvedManagers).length ? { unresolvedManagers } : {}) };
+  return { nodes, edges, warnings, qualificationLabels: Object.values(qualificationColumns), sourceIds, sourceLines, managerReferences, managerSourceIds, ignoredRows, mappedFields: Object.keys(columns) as PeopleColumnKey[], ...(ambiguousManagerTargets.length ? { ambiguousManagerTargets } : {}), ...(Object.keys(unresolvedManagers).length ? { unresolvedManagers } : {}) };
 }
 
 /**
@@ -229,7 +281,7 @@ export function importPeopleCsv(text: string): CsvImportResult {
   }
 
   const columns = detectPeopleColumns(rows[0]);
-  if (columns.name === undefined) {
+  if (columns.name === undefined && columns.givenName === undefined && columns.familyName === undefined) {
     throw new CsvFormatError(
       "Colonne « Nom » introuvable. L'en-tête doit contenir une colonne nom/name/collaborateur."
     );

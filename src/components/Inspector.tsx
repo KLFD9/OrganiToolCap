@@ -1,3 +1,5 @@
+import { qualificationGroup } from "../lib/qualificationGroup";
+import { QualificationsEditor } from "./QualificationsEditor";
 import { localImageSource } from "../lib/localImage";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useOrgChartStore } from "../store/useOrgChartStore";
@@ -31,7 +33,18 @@ import {
   Trash,
   RotateCcw,
   FileText,
+  Contact,
+  BadgeCheck,
+  Link2,
+  MoreHorizontal,
+  Image,
+  ChartNoAxesCombined,
+  LayoutGrid,
+  UserRound,
+  Ruler,
+  Layers,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 const NODE_STYLE_LABELS: Record<string, string> = {
   glass: "Verre (glass)",
@@ -77,14 +90,25 @@ const panelClass = "flex h-full min-w-0 flex-col gap-4 overflow-x-hidden overflo
 const fieldLabel = "text-xs font-medium text-zinc-700 dark:text-zinc-300";
 const actionClass = "inline-flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-center text-xs font-medium text-zinc-700 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-primary-500 disabled:cursor-default disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800";
 
-function InspectorSection({ title, children }: { title: string; children: ReactNode }) {
+type SectionTone = "violet" | "blue" | "mint" | "peach" | "rose";
+
+const sectionTones: Record<SectionTone, string> = {
+  violet: "bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200",
+  blue: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200",
+  mint: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200",
+  peach: "bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-200",
+  rose: "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200",
+};
+
+function InspectorSection({ title, icon: Icon, tone = "violet", children }: { title: string; icon: LucideIcon; tone?: SectionTone; children: ReactNode }) {
   return (
-    <details className="group/section border-t border-zinc-200 dark:border-zinc-800">
-      <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-md px-1 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-zinc-100 dark:hover:bg-zinc-800/70 [&::-webkit-details-marker]:hidden">
-        {title}
+    <details className="group/section overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900/40">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-zinc-100 dark:hover:bg-zinc-800/70 [&::-webkit-details-marker]:hidden">
+        <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-lg ${sectionTones[tone]}`}><Icon className="size-4" /></span>
+        <span className="min-w-0 flex-1">{title}</span>
         <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-zinc-500 group-open/section:rotate-180" />
       </summary>
-      <div className="space-y-3 px-1 pt-1 pb-3">{children}</div>
+      <div className="space-y-3 px-3 pt-1 pb-3">{children}</div>
     </details>
   );
 }
@@ -207,6 +231,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
   const edges = useOrgChartStore((s) => s.edges);
   const theme = useOrgChartStore((s) => s.theme);
   const meta = useOrgChartStore((s) => s.meta);
+  const [qualificationEditorId, setQualificationEditorId] = useState<string | null>(null);
   const selectedNodeIds = useOrgChartStore((s) => s.selectedNodeIds);
   const frames = useOrgChartStore((s) => s.frames);
   const selectedFrameId = useOrgChartStore((s) => s.selectedFrameId);
@@ -366,7 +391,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
         </section>
 
         <div>
-          <InspectorSection title="Marges et placement">
+          <InspectorSection title="Marges et placement" icon={Ruler} tone="blue">
             <label className="grid gap-1">
               <span className={`${fieldLabel} flex justify-between gap-2`}>Marges <output>{frame.page.margin} mm</output></span>
               <input type="range" min={5} max={30} aria-label="Marges" aria-valuetext={`${frame.page.margin} millimètres`} value={frame.page.margin} onChange={(event) => setPageOption({ margin: Number(event.target.value) })} className="h-8 w-full cursor-pointer accent-primary-600" />
@@ -380,7 +405,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             </label>
           </InspectorSection>
 
-          <InspectorSection title="Logos">
+          <InspectorSection title="Logos" icon={Image} tone="peach">
             {([{ key: "logoUrl", chrome: "logo", label: "Logo principal" }, { key: "secondaryLogoUrl", chrome: "secondaryLogo", label: "Logo secondaire" }] as const).map(({ key, chrome, label }) => (
               <ImagePicker key={key} label={label} value={frame.meta?.[key] ?? theme[key]} inherited={frame.meta?.[key] === undefined && Boolean(theme[key])}
                 onChange={(value) => void setPageLogo(key, chrome, value)}
@@ -389,7 +414,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             ))}
           </InspectorSection>
 
-          <InspectorSection title="Ordre et actions de la page">
+          <InspectorSection title="Ordre et actions de la page" icon={Layers}>
             <div className="grid grid-cols-2 gap-2" role="group" aria-label="Ordre d’export">
               <button type="button" onClick={() => reorderFrame(frame.id, -1)} disabled={index === 0} className={actionClass}><ChevronUp aria-hidden="true" className="size-4" /> Remonter</button>
               <button type="button" onClick={() => reorderFrame(frame.id, 1)} disabled={index === frames.length - 1} className={actionClass}><ChevronDown aria-hidden="true" className="size-4" /> Descendre</button>
@@ -454,24 +479,22 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
         <SelectionContextHeader icon={<Settings className="size-4" />} title="Organigramme" />
         <div className={`grid grid-cols-3 rounded-xl p-1 ${themeMode === "dark" ? "bg-zinc-900" : "bg-zinc-100"}`} role="group" aria-label="Propriétés de l’organigramme">
           {([
-            { id: "content", label: "Cartes" },
-            { id: "style", label: "Style" },
-            { id: "document", label: "Document" },
+            { id: "content", label: "Cartes", Icon: LayoutGrid, color: "text-violet-700 dark:text-violet-200", active: "bg-violet-100 dark:bg-violet-950" },
+            { id: "style", label: "Style", Icon: Palette, color: "text-sky-700 dark:text-sky-200", active: "bg-sky-100 dark:bg-sky-950" },
+            { id: "document", label: "Document", Icon: FileText, color: "text-emerald-700 dark:text-emerald-200", active: "bg-emerald-100 dark:bg-emerald-950" },
           ] as const).map((tab) => (
             <button
               key={tab.id}
               type="button"
               aria-pressed={inspectorTab === tab.id}
               onClick={() => setInspectorTab(tab.id)}
-              className={`min-h-9 rounded-lg px-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary-500 ${
+              className={`flex min-h-10 items-center justify-center gap-1 rounded-lg px-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary-500 ${
                 inspectorTab === tab.id
-                  ? themeMode === "dark"
-                    ? "bg-zinc-800 text-white shadow-sm"
-                    : "bg-white text-zinc-900 shadow-sm"
-                  : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  ? `${tab.active} ${tab.color} shadow-sm ring-1 ring-inset ring-current`
+                  : `${tab.color} hover:bg-white dark:hover:bg-zinc-800`
               }`}
             >
-              {tab.label}
+              <tab.Icon aria-hidden="true" className="size-3.5 shrink-0" />{tab.label}
             </button>
           ))}
         </div>
@@ -670,6 +693,11 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
               onChange={(v) => setDisplay({ showRoles: v })}
             />
             <DisplayToggle
+              label="Habilitations"
+              checked={display.showQualifications}
+              onChange={(v) => setDisplay({ showQualifications: v })}
+            />
+            <DisplayToggle
               label="Pôles"
               checked={display.showDepartments}
               onChange={(v) => setDisplay({ showDepartments: v })}
@@ -688,7 +716,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
         </div>
 
         {/* Groupe 4 : Statistiques */}
-        <InspectorSection title="Effectifs et répartition">
+        <InspectorSection title="Effectifs et répartition" icon={ChartNoAxesCombined} tone="mint">
 
           <div className="grid grid-cols-3 gap-2">
             {[
@@ -768,22 +796,31 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
       </SelectionContextHeader>
 
       <div className="space-y-3">
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabel}>
-            Nom complet
-          </span>
-          <input
-            ref={nameInputRef}
-            data-org-node-name-input="true"
-            type="text"
-            value={selected.data.name}
-            onFocus={() => updateEditingNode(selected.id)}
-            onBlur={() => updateEditingNode(null)}
-            onChange={(e) => updateNodeData(selected.id, { name: e.target.value })}
-            className={inputClass}
-          />
-        </label>
-
+        <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800 dark:text-zinc-100"><span aria-hidden="true" className={`grid size-8 place-items-center rounded-lg ${sectionTones.violet}`}><UserRound className="size-4" /></span>Identité et poste</div>
+        {(["givenName", "familyName"] as const).map((key) => {
+          const legacyName = selected.data.givenName === undefined && selected.data.familyName === undefined;
+          const givenName = selected.data.givenName ?? (legacyName ? selected.data.name : "");
+          const familyName = selected.data.familyName ?? "";
+          const label = key === "givenName" ? (legacyName && selected.data.name !== "Nouveau membre" ? "Prénom(s) ou nom complet existant" : "Prénom(s)") : "Nom de famille";
+          return (
+            <label key={key} className="flex flex-col gap-1.5">
+              <span className={fieldLabel}>{label}</span>
+              <input
+                ref={key === "givenName" ? nameInputRef : undefined}
+                data-org-node-name-input={key === "givenName" ? "true" : undefined}
+                className={inputClass}
+                value={key === "givenName" ? givenName : familyName}
+                onFocus={() => updateEditingNode(selected.id)}
+                onBlur={() => updateEditingNode(null)}
+                onChange={(event) => {
+                  const nextGiven = key === "givenName" ? event.target.value : givenName;
+                  const nextFamily = key === "familyName" ? event.target.value : familyName;
+                  updateNodeData(selected.id, { givenName: nextGiven, familyName: nextFamily, name: [nextGiven.trim(), nextFamily.trim()].filter(Boolean).join(" ") });
+                }}
+              />
+            </label>
+          );
+        })}
         <label className="flex flex-col gap-1.5">
           <span className={fieldLabel}>
             Poste
@@ -816,8 +853,8 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
       <button type="button" onClick={() => addNode(selected.id)} className={`${actionClass} border-primary-300 text-primary-700 dark:border-primary-700 dark:text-primary-200`}>
         <UserPlus aria-hidden="true" className="size-4" /> Ajouter un subordonné
       </button>
-      <div>
-        <InspectorSection title="Coordonnées">
+      <div className="space-y-2">
+        <InspectorSection title="Coordonnées" icon={Contact} tone="blue">
           <label className="flex flex-col gap-1.5">
             <span className={fieldLabel}>
               Adresse e-mail
@@ -846,10 +883,35 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             />
           </label>
         </InspectorSection>
-        <InspectorSection title="Photo">
+      <InspectorSection title={`Habilitations · ${selected.data.qualifications?.length ?? 0}`} icon={BadgeCheck} tone="peach">
+        {qualificationEditorId !== selected.id && (
+          <>
+        {(["Mécanique", "Électrique · BT", "Électrique · HTA", "Autres"] as const).map((group) => {
+          const entries = selected.data.qualifications?.filter(({ label }) => qualificationGroup(label) === group);
+          if (!entries?.length) return null;
+          return <div key={group} className="space-y-1">
+            <h3 className="text-xs font-semibold">{group}</h3>
+            {entries.map(({ label, value }, index) => (
+              <div key={index} className="flex flex-wrap justify-between gap-x-2 text-sm">
+                <span className="min-w-0 break-words">{label.replace(/^(BT|HTA) · /i, "")}</span>
+                <strong className="break-all">{value}</strong>
+              </div>
+            ))}
+          </div>;
+        })}
+          <button type="button" className={actionClass} onClick={() => setQualificationEditorId(selected.id)}>
+            <Plus aria-hidden="true" className="size-4" /> {selected.data.qualifications?.length ? "Modifier les habilitations" : "Ajouter une habilitation"}
+          </button>
+          </>
+        )}
+        {qualificationEditorId === selected.id && (
+          <QualificationsEditor inline key={selected.id} node={selected} onClose={() => setQualificationEditorId(null)} />
+        )}
+      </InspectorSection>
+        <InspectorSection title="Photo" icon={Camera} tone="rose">
           <ImagePicker label="Photo de profil" value={selected.data.avatarUrl} onChange={(avatarUrl) => updateNodeData(selected.id, { avatarUrl })} photo />
         </InspectorSection>
-        <InspectorSection title="Couleur de branche">
+        <InspectorSection title="Couleur de branche" icon={Palette}>
           <div className="flex items-center gap-2">
             <div className="flex-1">
               <ColorInput
@@ -886,7 +948,8 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             ))}
           </div>
         </InspectorSection>
-        <InspectorSection title="Liens fonctionnels (pointillés)">
+        <InspectorSection title="Liens fonctionnels" icon={Link2} tone="mint">
+          <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">Ces rattachements apparaissent en pointillés et ne changent pas le responsable hiérarchique.</p>
           <div className="flex flex-col gap-2">
             {dottedManagers.map(({ edge, manager }) => (
               <div
@@ -931,7 +994,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             {!dottedManagers.length && !dottedCandidates.length && <span className={fieldLabel}>Aucun autre membre disponible</span>}
           </div>
         </InspectorSection>
-        <InspectorSection title="Autres actions">
+        <InspectorSection title="Autres actions" icon={MoreHorizontal} tone="rose">
           <button
             onClick={() => duplicateNode(selected.id)}
             className={`flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-medium border transition-colors cursor-pointer ${

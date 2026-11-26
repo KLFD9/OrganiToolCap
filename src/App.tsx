@@ -14,6 +14,7 @@ import { Directory } from "./components/Directory";
 import { PageRail } from "./components/PageRail";
 import { createBlankChart, createEmptyChart, prepareDraftForResume } from "./templates/blank";
 import { CollaborationDialog } from "./components/CollaborationDialog";
+import type { SpreadsheetMode } from "./components/ExcelWorkflowDialog";
 
 const AUTOSAVE_DEBOUNCE_MS = 1500;
 
@@ -30,6 +31,7 @@ function App() {
   const [showGroups, setShowGroups] = useState(false);
   const [presentationMode, setPresentationMode] = useState(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [spreadsheetMode, setSpreadsheetMode] = useState<SpreadsheetMode | null>(null);
 
   // Gestion du thème de l'éditeur (clair / sombre)
   const [themeMode, setThemeMode] = useState<"light" | "dark">(() => {
@@ -307,6 +309,8 @@ function App() {
             }}
             directoryOpen={directoryOpen}
             onToggleDirectory={() => setDirectoryOpen((v) => !v)}
+            spreadsheetMode={spreadsheetMode}
+            onSpreadsheetModeChange={setSpreadsheetMode}
           />
         )}
 
@@ -388,7 +392,7 @@ function App() {
 
             {/* Vue annuaire : surcouche du canvas (le canvas reste monté) */}
             {directoryOpen && !presentationMode && (
-              <Directory themeMode={themeMode} onClose={() => setDirectoryOpen(false)} />
+              <Directory themeMode={themeMode} onClose={() => setDirectoryOpen(false)} onSpreadsheetClick={() => setSpreadsheetMode(nodes.length ? "update" : "create")} />
             )}
 
             {/* Pages Toggle Button (when PageRail is closed) */}

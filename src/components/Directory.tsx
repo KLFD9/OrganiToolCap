@@ -1,3 +1,4 @@
+import { QualificationsEditor } from "./QualificationsEditor";
 import { ChangeReviewDialog } from "./ChangeReviewDialog";
 import { matchPortraitFiles, readPortrait } from "../lib/portraitImport";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -16,18 +17,19 @@ import {
   Eye,
   Trash2,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  FileSpreadsheet,
 } from "lucide-react";
 
 /**
  * Vue annuaire : table triable, filtrable et **éditable** de tous les membres.
- * C'est un vrai poste de travail : double-clic sur une cellule pour la
+ * C'est un vrai poste de travail : clic sur une cellule pour la
  * modifier (y compris le responsable, via un sélecteur avec garde anti-cycle),
  * ajout de membres et de subordonnés, suppression — le tout synchronisé avec
  * le canvas et l'inspecteur.
  */
 
-type SortKey = "name" | "role" | "department" | "email" | "manager" | "team";
+type SortKey = "name" | "role" | "department" | "email" | "phone" | "manager" | "team";
 
 interface DirectoryRow {
   id: string;
@@ -35,6 +37,8 @@ interface DirectoryRow {
   role: string;
   department: string;
   email: string;
+  phone: string;
+  qualifications: string;
   managerId?: string;
   manager: string;
   direct: number;
@@ -46,6 +50,7 @@ interface DirectoryProps {
   themeMode: "light" | "dark";
   /** Retour à l'organigramme. */
   onClose: () => void;
+  onSpreadsheetClick: () => void;
 }
 
 function initials(name: string): string {
@@ -70,14 +75,16 @@ const COLUMNS: Array<{ key: SortKey; label: string; className?: string }> = [
   { key: "name", label: "Nom" },
   { key: "role", label: "Poste" },
   { key: "department", label: "Pôle" },
-  { key: "email", label: "E-mail", className: "hidden lg:table-cell" },
+  { key: "email", label: "E-mail" },
+  { key: "phone", label: "Téléphone" },
   { key: "manager", label: "Responsable" },
   { key: "team", label: "Équipe", className: "text-right" },
 ];
 
-/** Cellule éditable au double-clic : Entrée valide, Échap annule, blur valide. */
+/** Cellule éditable au clic ou avec Entrée : Échap annule, blur valide. */
 function EditableCell({
   value,
+  label,
   placeholder,
   mono = false,
   dark,
@@ -85,6 +92,7 @@ function EditableCell({
   onEditingChange,
 }: {
   value: string;
+  label: string;
   placeholder: string;
   mono?: boolean;
   dark: boolean;
@@ -97,13 +105,15 @@ function EditableCell({
   if (!editing) {
     return (
       <button
-        onDoubleClick={(e) => {
+        type="button"
+        aria-label={label}
+        onClick={(e) => {
           e.stopPropagation();
           setDraft(value);
           setEditing(true);
           onEditingChange?.(true);
         }}
-        title="Double-clic pour modifier"
+        title="Cliquer pour modifier"
         className={`w-full cursor-text truncate rounded px-1 py-0.5 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${
           mono ? "font-mono text-[10px]" : ""
         } ${value ? "" : "text-zinc-300 dark:text-zinc-650"}`}
@@ -122,6 +132,7 @@ function EditableCell({
   return (
     <input
       autoFocus
+      aria-label={label}
       value={draft}
       placeholder={placeholder}
       onChange={(e) => setDraft(e.target.value)}
@@ -146,7 +157,7 @@ function EditableCell({
   );
 }
 
-export function Directory({ themeMode, onClose }: DirectoryProps) {
+export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryProps) {
   const portraitInputRef = useRef<HTMLInputElement>(null);
   const [portraitNotice, setPortraitNotice] = useState("");
   const [portraitReview, setPortraitReview] = useState<{
@@ -166,6 +177,8 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
   const deleteNode = useOrgChartStore((s) => s.deleteNode);
   const { getNode, setCenter } = useReactFlow();
 
+  const [qualificationEditorId, setQualificationEditorId] = useState<string | null>(null);
+  const editedQualifications = nodes.find((node) => node.id === qualificationEditorId);
   const [filter, setFilter] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<1 | -1>(1);
@@ -190,6 +203,8 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
         role: n.data.role ?? "",
         department: n.data.department ?? "",
         email: n.data.email ?? "",
+        phone: n.data.phone ?? "",
+        qualifications: n.data.qualifications?.map(({ label, value }) => `${label} ${value}`).join(" · ") ?? "",
         managerId,
         manager: parent ? parent.data.name || parent.data.email || "" : "",
         direct: children.get(n.id)?.length ?? 0,
@@ -203,7 +218,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
     const q = normalize(filter.trim());
     const filtered = q
       ? rows.filter((r) =>
-          [r.name, r.role, r.department, r.email, r.manager].some((field) => normalize(field).includes(q))
+          q.split(/\s+/).every((term) => [r.name, r.role, r.department, r.email, r.phone, r.manager, r.qualifications].some((field) => normalize(field).includes(term)))
         )
       : rows;
 
@@ -239,8 +254,8 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
   };
 
   const dark = themeMode === "dark";
-  const commitData = (id: string) => (field: "name" | "role" | "department" | "email") => (value: string) =>
-    updateNodeData(id, { [field]: value.trim() || undefined });
+  const commitData = (id: string) => (field: "name" | "role" | "department" | "email" | "phone") => (value: string) =>
+    updateNodeData(id, { [field]: field === "name" ? value.trim() : value.trim() || undefined });
 
   return (
     <div
@@ -248,6 +263,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
         dark ? "bg-editor-bg-dark text-text-dark" : "bg-editor-bg-light text-text-light"
       }`}
     >
+      {editedQualifications && <QualificationsEditor key={editedQualifications.id} node={editedQualifications} onClose={() => setQualificationEditorId(null)} />}
       {portraitReview && (
         <ChangeReviewDialog title="Vérifier les portraits" applyLabel="Importer les portraits" groups={[{
           title: "Associations proposées",
@@ -289,7 +305,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
           <h2 className="text-sm font-bold tracking-tight">Annuaire</h2>
           <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
             {visibleRows.length} membre{visibleRows.length > 1 ? "s" : ""}
-            {filter.trim() ? ` (sur ${rows.length})` : ""} — double-clic sur une cellule pour la modifier.
+            {filter.trim() ? ` (sur ${rows.length})` : ""} — cliquez sur une cellule pour la modifier. Faites défiler le tableau pour voir toutes les colonnes.
           </p>
         </div>
 
@@ -301,7 +317,8 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
             type="search"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filtrer (nom, poste, pôle...)"
+            aria-label="Filtrer par nom, poste ou habilitation"
+            placeholder="Nom, poste, code BT…"
             className={`w-56 rounded-lg border py-1.5 pl-9 pr-3 text-xs transition-all focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 dark:focus:ring-primary-400/20 dark:focus:border-primary-400 ${
               dark
                 ? "border-border-dark bg-zinc-900 text-zinc-200 placeholder-zinc-550 focus:border-zinc-700"
@@ -323,6 +340,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
         <button type="button" disabled={!nodes.length} onClick={() => portraitInputRef.current?.click()} className="flex min-h-8 items-center gap-1.5 rounded-lg border border-zinc-300 px-3 text-xs font-semibold hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800">
           <Images aria-hidden="true" className="size-3.5" /> Importer des portraits
         </button>
+        <button type="button" onClick={onSpreadsheetClick} className="flex min-h-8 items-center gap-1.5 rounded-lg border border-primary-300 px-3 text-xs font-semibold text-primary-800 dark:border-primary-700 dark:text-primary-200"><FileSpreadsheet aria-hidden="true" className="size-3.5" /> Excel / CSV</button>
         <input ref={portraitInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/avif" multiple className="hidden" onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
@@ -349,7 +367,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
 
       {/* Table */}
       <div className="min-h-0 flex-1 overflow-auto px-6 pb-6 custom-scrollbar">
-        <table className="w-full border-separate border-spacing-0 text-xs">
+        <table className="w-full min-w-[960px] border-separate border-spacing-0 text-xs">
           <thead className="sticky top-0 z-10">
             <tr className={dark ? "bg-editor-bg-dark" : "bg-editor-bg-light"}>
               {COLUMNS.map((col) => (
@@ -379,6 +397,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
                   </button>
                 </th>
               ))}
+              <th scope="col" className="border-b px-3 py-2 text-left">Habilitations</th>
               <th className={`border-b px-3 py-2 ${dark ? "border-border-dark" : "border-border-light"}`} />
             </tr>
           </thead>
@@ -411,6 +430,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
                       <span className="min-w-0 flex-1 font-semibold text-zinc-800 dark:text-zinc-100">
                         <EditableCell
                           value={row.name}
+                      label={`Modifier le nom de ${row.name || "ce membre"}`}
                           placeholder="Sans nom"
                           dark={dark}
                           onCommit={commit("name")}
@@ -424,6 +444,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
                   <td className="border-b border-zinc-100 px-3 py-1.5 text-zinc-500 dark:border-zinc-900 dark:text-zinc-400">
                     <EditableCell
                       value={row.role}
+                      label={`Modifier le poste de ${row.name || "ce membre"}`}
                       placeholder="—"
                       dark={dark}
                       onCommit={commit("role")}
@@ -435,6 +456,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
                   <td className="border-b border-zinc-100 px-3 py-1.5 dark:border-zinc-900">
                     <EditableCell
                       value={row.department}
+                      label={`Modifier le pôle de ${row.name || "ce membre"}`}
                       placeholder="—"
                       dark={dark}
                       onCommit={commit("department")}
@@ -443,9 +465,10 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
                       }
                     />
                   </td>
-                  <td className="hidden border-b border-zinc-100 px-3 py-1.5 text-zinc-550 lg:table-cell dark:border-zinc-900 dark:text-zinc-400">
+                  <td className="border-b border-zinc-100 px-3 py-1.5 text-zinc-550 dark:border-zinc-900 dark:text-zinc-400">
                     <EditableCell
                       value={row.email}
+                      label={`Modifier l’e-mail de ${row.name || "ce membre"}`}
                       placeholder="—"
                       mono
                       dark={dark}
@@ -454,6 +477,9 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
                         updateEditingNode(editing ? row.id : null)
                       }
                     />
+                  </td>
+                  <td className="border-b border-zinc-100 px-3 py-1.5 dark:border-zinc-900">
+                    <EditableCell value={row.phone} label={`Modifier le téléphone de ${row.name || "ce membre"}`} placeholder="—" dark={dark} onCommit={commit("phone")} onEditingChange={(editing) => updateEditingNode(editing ? row.id : null)} />
                   </td>
                   <td className="border-b border-zinc-100 px-3 py-1.5 text-zinc-500 dark:border-zinc-900 dark:text-zinc-400">
                     {managerEditId === row.id ? (
@@ -499,12 +525,14 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
                       </select>
                     ) : (
                       <button
-                        onDoubleClick={(e) => {
+                        type="button"
+                        aria-label={`Modifier le responsable de ${row.name || "ce membre"}`}
+                        onClick={(e) => {
                           e.stopPropagation();
                           setManagerEditId(row.id);
                           updateEditingNode(row.id);
                         }}
-                        title="Double-clic pour changer de responsable"
+                        title="Cliquer pour changer de responsable"
                         className={`w-full cursor-text truncate rounded px-1 py-0.5 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${
                           row.manager ? "" : "text-zinc-300 dark:text-zinc-650"
                         }`}
@@ -515,6 +543,9 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
                   </td>
                   <td className="border-b border-zinc-100 px-3 py-1.5 text-right font-mono text-[10px] text-zinc-500 tabular-nums dark:border-zinc-900 dark:text-zinc-400">
                     {row.total > 0 ? `${row.direct} / ${row.total}` : "—"}
+                  </td>
+                  <td className="border-b border-zinc-100 px-3 py-1.5 dark:border-zinc-900">
+                    <button type="button" onClick={(event) => { event.stopPropagation(); setQualificationEditorId(row.id); }} aria-label={`Modifier les habilitations de ${row.name}`} title={row.qualifications} className="block max-w-48 truncate rounded px-1 py-1 text-left text-primary-700 hover:underline dark:text-primary-300">{row.qualifications || "Ajouter"}</button>
                   </td>
                   <td className="border-b border-zinc-100 px-3 py-1.5 dark:border-zinc-900">
                     <span className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
@@ -562,7 +593,7 @@ export function Directory({ themeMode, onClose }: DirectoryProps) {
             })}
             {visibleRows.length === 0 && (
               <tr>
-                <td colSpan={COLUMNS.length + 1} className="px-3 py-8 text-center text-zinc-400 dark:text-zinc-550">
+                <td colSpan={COLUMNS.length + 2} className="px-3 py-8 text-center text-zinc-400 dark:text-zinc-550">
                   Aucun membre ne correspond au filtre.
                 </td>
               </tr>

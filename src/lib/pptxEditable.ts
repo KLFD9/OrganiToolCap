@@ -1,5 +1,6 @@
 import { resolveDisplay, type OrgEdge, type OrgNode, type OrgTheme } from "../types/orgchart";
-import { computeInheritedAccentColors, computeLevels, computeNodeHeight, computeNodeStyle, getContrastColor, computeNodeWidth, formatPhoneNumber } from "./nodeStyle";
+import { DYNAMIC_DEPARTMENT_WIDTH, QUALIFICATIONS_EXTRA_GAP, cardName, cardQualifications, cardSubtitle, computeInheritedAccentColors, computeLevels, computeNodeHeight, computeNodeStyle, getContrastColor, computeNodeWidth, formatPhoneNumber } from "./nodeStyle";
+import { NAME_FONT_PX } from "./readability";
 import { computeGeometricStackIds } from "./compactLayout";
 import {
   computeElbowRoute,
@@ -39,8 +40,10 @@ export interface CardSpec {
   lineColor: string;
   lineWidth: number;
   department?: string;
+  departmentOnBorder?: boolean;
   name: string;
   role?: string;
+  qualifications?: string;
   email?: string;
   phone?: string;
   deptColor: string;
@@ -125,7 +128,7 @@ export function buildEditableSpec(
   const stackedIds = computeGeometricStackIds(nodes, edges);
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
-  const namePt = clamp(12 * scale * PT_PER_IN * (96 / 72), MIN_FONT_PT, MAX_NAME_PT);
+  const namePt = clamp(NAME_FONT_PX * scale * PT_PER_IN * (96 / 72), MIN_FONT_PT, MAX_NAME_PT);
 
   const cards: CardSpec[] = nodes.map((n) => {
     const inheritedAccent = inheritedAccentColors.get(n.id);
@@ -175,8 +178,10 @@ export function buildEditableSpec(
       lineColor: accent,
       lineWidth: theme.nodeStyle === "outline" || isNeon ? 1.25 : 0.75,
       department: display.showDepartments ? n.data.department : undefined,
-      name: n.data.name || "Sans nom",
-      role: display.showRoles ? n.data.role : undefined,
+      ...(isMinimal ? { departmentOnBorder: true } : {}),
+      name: cardName(n),
+      role: cardSubtitle(n, display),
+      qualifications: cardQualifications(n, display),
       email: display.showEmails ? n.data.email : undefined,
       phone: display.showPhones ? formatPhoneNumber(n.data.phone || "") : undefined,
       deptColor: solidBg || isNeon ? textColor : accent,
@@ -334,7 +339,18 @@ function renderEditableSpec(pptx: PptxInstance, slide: PptxSlide, spec: Editable
 
     // 4. Texte (nom, poste, pôle, e-mail) : bloc transparent superposé au fond
     const runs: Array<{ text: string; options: Record<string, unknown> }> = [];
-    if (card.department) {
+    if (card.department && card.departmentOnBorder) {
+      const width = Math.min(card.w * DYNAMIC_DEPARTMENT_WIDTH, Math.max(card.w * 0.2, card.department.length * card.deptPt / 136));
+      const height = card.deptPt / 53;
+      slide.addText(card.department, {
+        x: card.x + card.w - width - card.w * 0.07,
+        y: card.y - height / 2, w: width, h: height,
+        align: "right", valign: "middle", margin: 0,
+        fontSize: card.deptPt, bold: true, color: getContrastColor(`#${card.accentColor}`).slice(1),
+        fill: { color: card.accentColor }, fit: "shrink",
+      });
+    }
+    if (card.department && !card.departmentOnBorder) {
       runs.push({
         text: card.department.toUpperCase(),
         options: { fontSize: card.deptPt, color: card.deptColor, bold: true, charSpacing: 2, breakLine: true },
@@ -346,14 +362,19 @@ function renderEditableSpec(pptx: PptxInstance, slide: PptxSlide, spec: Editable
         fontSize: card.namePt,
         color: card.textColor,
         bold: true,
-        breakLine: Boolean(card.role || card.email || card.phone),
+        paraSpaceAfter: !card.role && card.qualifications ? card.namePt * QUALIFICATIONS_EXTRA_GAP / NAME_FONT_PX : 0,
+        breakLine: Boolean(card.role || card.qualifications || card.email || card.phone),
       },
     });
     if (card.role) {
       runs.push({
         text: card.role,
-        options: { fontSize: card.rolePt, color: card.textColor, transparency: 25, breakLine: Boolean(card.email || card.phone) },
+        options: { fontSize: card.rolePt, color: card.textColor, transparency: 25, paraSpaceAfter: card.qualifications ? card.namePt * QUALIFICATIONS_EXTRA_GAP / NAME_FONT_PX : 0, breakLine: Boolean(card.qualifications || card.email || card.phone) },
       });
+    }
+    if (card.qualifications) {
+      const lines = card.qualifications.split("\n");
+      lines.forEach((text, index) => runs.push({ text, options: { fontSize: card.rolePt, color: card.textColor, breakLine: index < lines.length - 1 || Boolean(card.email || card.phone) } }));
     }
     if (card.email) {
       runs.push({

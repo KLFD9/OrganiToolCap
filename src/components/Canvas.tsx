@@ -247,7 +247,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
   const teamViewRootId = useOrgChartStore((s) => s.teamViewRootId);
   const setTeamView = useOrgChartStore((s) => s.setTeamView);
   const { screenToFlowPosition, fitView, fitBounds, getZoom, getViewport, setViewport } = useReactFlow();
-  const beforeTeamView = useRef<Viewport | null>(null);
+  const [beforeTeamView, setBeforeTeamView] = useState<Viewport | null>(null);
   const teamRoot = storeNodes.find((node) => node.id === teamViewRootId);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const pageImageInputRef = useRef<HTMLInputElement>(null);
@@ -827,7 +827,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
   }, [selectedMemberIds, descendantCounts]);
   const focusTeam = useCallback(() => {
     if (!selectedBranchRootId) return;
-    if (!teamViewRootId) beforeTeamView.current = getViewport();
+    if (!teamViewRootId) setBeforeTeamView(getViewport());
     setTeamView(selectedBranchRootId);
     const hidden = computeCanvasHiddenNodeIds(storeNodes, storeEdges, collapsedNodeIds, selectedBranchRootId);
     const members = storeNodes.filter((node) => !hidden.has(node.id));
@@ -842,8 +842,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
 
   const exitTeam = () => {
     setTeamView(null);
-    const previous = beforeTeamView.current;
-    beforeTeamView.current = null;
+    const previous = beforeTeamView;
+    setBeforeTeamView(null);
     if (previous) void setViewport(previous, { duration: motionMs(300) });
   };
 
@@ -1492,7 +1492,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       const teamCount = descendantCounts.get(nodeId) ?? 0;
       const parentEdge = storeEdges.find((e) => e.kind !== "dotted" && e.target === nodeId);
       const items: ContextMenuItem[] = [
-        { label: "Ajouter un subordonné", hint: "Tab", onClick: () => addNode(nodeId) },
+        { label: "Modifier la fiche", onClick: () => onEditSelection?.("role") },
+        { label: "Ajouter un subordonné", hint: "Tab", onClick: () => { addNode(nodeId); onEditSelection?.("name"); } },
         { label: "Ajouter un collègue", hint: "Entrée", onClick: () => addNode(parentEdge?.source) },
         { label: "Dupliquer le membre", hint: "⌘/Ctrl+D", onClick: () => duplicateNode(nodeId) },
       ];
@@ -1506,6 +1507,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         });
       }
       if (childCount > 0) {
+        if (nodeId !== teamViewRootId) items.push({ label: "Voir cette équipe", onClick: focusTeam });
         if (nodeId !== teamViewRootId) items.push({
           label: isCollapsed ? "Déplier la branche" : "Replier la branche",
           hint: `${teamCount} membre${teamCount > 1 ? "s" : ""}`,
@@ -1604,6 +1606,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     pageGuideEnabled,
     page,
     centerNodeOnPage,
+    onEditSelection,
+    focusTeam,
   ]);
 
   const onSelectionChange: OnSelectionChangeFunc = useCallback(
@@ -1772,6 +1776,12 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           arrangeDisabledReason={arrangeDisabledReason}
           distributionDisabledReasons={distributionDisabledReasons}
           onColorChange={(color) => updateNodesStyleOverride(selectedMemberIds, { accentColor: color })}
+          onOpenMenu={(event) => {
+            const id = selectedMemberIds[0];
+            if (!id) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: rect.left, y: rect.bottom + 6, nodeId: id });
+          }}
           onDuplicate={() => {
             const id = selectedMemberIds[0];
             if (id) duplicateNode(id);
@@ -1909,6 +1919,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           items={menuItems}
           onClose={() => setMenu(null)}
           themeMode={themeMode}
+          colors={menu.nodeId ? [...new Set([theme.accent, ...theme.palette])].slice(0, 5) : undefined}
+          onColorChange={menu.nodeId ? (color) => updateNodesStyleOverride([menu.nodeId!], { accentColor: color }) : undefined}
         />
       )}
       <input

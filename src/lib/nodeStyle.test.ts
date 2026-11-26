@@ -1,10 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { computeInheritedAccentColors, computeLevels, computeNodeHeight, computeNodeStyle } from "./nodeStyle";
+import { cardName, cardQualifications, cardSubtitle, computeInheritedAccentColors, computeLevels, computeNodeHeight, computeNodeStyle } from "./nodeStyle";
 import type { OrgEdge, OrgNode, OrgTheme } from "../types/orgchart";
 
 function makeNode(id: string): OrgNode {
   return { id, position: { x: 0, y: 0 }, data: { name: id } };
 }
+
+describe("card identity and qualifications", () => {
+  it("uppercases only a known family name while preserving legacy names", () => {
+    expect(cardName({ ...makeNode("1"), data: { name: "Camille Le Gall", givenName: "Camille", familyName: "Le Gall" } })).toBe("Camille LE GALL");
+    expect(cardName({ ...makeNode("2"), data: { name: "Société Horizon" } })).toBe("Société Horizon");
+  });
+
+  it("shows role and qualifications independently and reserves their row", () => {
+    const node = { ...makeNode("1"), data: { name: "Camille", role: "Technicienne", qualifications: [{ label: "Mécanique", value: "M1" }] } };
+    expect(cardSubtitle(node, { showRoles: true, showQualifications: false })).toBe("Technicienne");
+    expect(cardQualifications(node, { showRoles: false })).toBe("Méc. : M1");
+    expect(cardQualifications(node, { showQualifications: false })).toBeUndefined();
+    expect(computeNodeHeight(node, { showQualifications: true })).toBe(104);
+    expect(computeNodeHeight(node, { showQualifications: false })).toBe(84);
+  });
+});
 
 describe("computeLevels", () => {
   it("assigns level 0 to roots and increments per generation", () => {

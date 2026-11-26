@@ -16,6 +16,7 @@ import {
   PanelRightOpen,
   UserPlus,
   Users,
+  MoreHorizontal,
 } from "lucide-react";
 import type { OrgTheme } from "../types/orgchart";
 import type { SelectionLayoutAction } from "../lib/selectionLayout";
@@ -32,6 +33,7 @@ interface SelectionToolbarProps {
   onCreateBranchPage?: () => void;
   onAddChild: () => void;
   onFocusTeam?: () => void;
+  onOpenMenu: (event: React.MouseEvent<HTMLButtonElement>) => void;
   arrangeDisabledReason?: string;
   distributionDisabledReasons?: Partial<Record<"distribute-x" | "distribute-y", string>>;
 }
@@ -62,12 +64,27 @@ export function SelectionToolbar({
   onCreateBranchPage,
   onAddChild,
   onFocusTeam,
+  onOpenMenu,
   arrangeDisabledReason,
   distributionDisabledReasons,
 }: SelectionToolbarProps) {
   if (nodeIds.length === 0) return null;
 
   const multiple = nodeIds.length > 1;
+  if (!multiple) {
+    const trigger = (
+      <button type="button" onClick={onOpenMenu} onPointerDown={(event) => event.stopPropagation()}
+        aria-label="Actions de la carte" aria-haspopup="menu" title="Actions de la carte"
+        className="flex h-10 w-10 items-center justify-center rounded-full border border-zinc-400 bg-white text-zinc-700 shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100">
+        <MoreHorizontal aria-hidden="true" className="h-5 w-5" />
+      </button>
+    );
+    return docked ? (
+      <Panel position="bottom-center" className="nodrag nopan !mb-14">{trigger}</Panel>
+    ) : (
+      <NodeToolbar nodeId={nodeIds} isVisible position={Position.Top} offset={10} className="nodrag nopan">{trigger}</NodeToolbar>
+    );
+  }
   const colors = [...new Set([theme.accent, ...theme.palette])].slice(0, 5);
   const dark = themeMode === "dark";
   const dividerClass = dark ? "bg-zinc-700" : "bg-zinc-200";

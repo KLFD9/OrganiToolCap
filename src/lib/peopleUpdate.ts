@@ -24,7 +24,9 @@ export function indexPeople(nodes: OrgNode[], keyOf: (node: OrgNode) => string):
 }
 
 const fields = [
-  ["name", "Nom"],
+  ["name", "Nom affiché"],
+  ["givenName", "Prénom"],
+  ["familyName", "Nom de famille"],
   ["role", "Poste"],
   ["department", "Pôle"],
   ["email", "E-mail"],
@@ -39,6 +41,7 @@ interface UpdateRow {
   patch: Partial<OrgNodeData>;
   changes: { label: string; before?: string; after: string }[];
   manager?: { id: string; label: string; imported: boolean };
+  detachManager?: boolean;
 }
 
 export interface PeopleUpdatePlan {
@@ -46,14 +49,33 @@ export interface PeopleUpdatePlan {
   arrivals: UpdateRow[];
   missing: string[];
   warnings: string[];
+  unchanged: number;
+  ignored: number;
 }
 
-export function planPeopleUpdate(current: Pick<OrgChartFile, "nodes" | "edges">, incoming: CsvImportResult): PeopleUpdatePlan {
+export function planPeopleUpdate(current: Pick<OrgChartFile, "nodes" | "edges">, incoming: CsvImportResult, clearEmpty = false, matchNames = false): PeopleUpdatePlan {
   const emailOf = (node: OrgNode) => personEmail(node.data.email);
   const nameOf = (node: OrgNode) => personName(node.data.name);
   const currentEmails = indexPeople(current.nodes, emailOf);
   const currentNames = indexPeople(current.nodes, nameOf);
+  const identityPair = (node: OrgNode) => {
+    const { givenName, familyName } = node.data;
+    return givenName?.trim() && familyName?.trim() ? JSON.stringify([personName(givenName), personName(familyName)]) : "";
+  };
+  const currentPairs = indexPeople(current.nodes, identityPair);
+  const incomingPairs = indexPeople(incoming.nodes, identityPair);
+  const incomingNames = indexPeople(incoming.nodes, nameOf);
   const incomingEmails = indexPeople(incoming.nodes, emailOf);
+  const currentIds = indexPeople(current.nodes, (node) => node.id);
+  const incomingIds = indexPeople(incoming.nodes, (node) => incoming.sourceIds?.[node.id] ?? "");
+  const candidates = new Map(incoming.nodes.map((node) => {
+    const sourceId = incoming.sourceIds?.[node.id];
+    return [node.id, sourceId ? currentIds.get(sourceId) ?? [] : (matchNames && !emailOf(node) ? (identityPair(node) && currentPairs.has(identityPair(node)) ? currentPairs.get(identityPair(node)) : currentNames.get(nameOf(node))) : currentEmails.get(emailOf(node))) ?? []];
+  }));
+  const targetCounts = new Map<string, number>();
+  for (const matches of candidates.values()) {
+    if (matches.length === 1) targetCounts.set(matches[0].id, (targetCounts.get(matches[0].id) ?? 0) + 1);
+  }
   const currentParents = new Map(current.edges.filter(isHierarchyEdge).map((edge) => [edge.target, edge.source]));
   const incomingParents = new Map(incoming.edges.filter(isHierarchyEdge).map((edge) => [edge.target, edge.source]));
   const unsafe = new Set(incoming.ambiguousManagerTargets);
@@ -61,14 +83,28 @@ export function planPeopleUpdate(current: Pick<OrgChartFile, "nodes" | "edges">,
   const matched = new Set<string>();
   const warnings = [...incoming.warnings];
   const resolvedWarnings = new Set<string>();
+  let ignored = incoming.ignoredRows ?? 0;
 
   for (const source of incoming.nodes) {
     const email = emailOf(source);
     const name = source.data.name;
-    const matches = currentEmails.get(email) ?? [];
-    if (!email || (incomingEmails.get(email)?.length ?? 0) > 1 || matches.length > 1 ||
-        (matches.length === 0 && currentNames.has(nameOf(source)))) {
-      warnings.push(`« ${name} » ignoré : identité à vérifier dans l’annuaire et le fichier.`);
+    const sourceId = incoming.sourceIds?.[source.id];
+    const matches = candidates.get(source.id)!;
+    let reason: string | undefined;
+    if (sourceId) {
+      if (incomingIds.get(sourceId)!.length > 1) reason = "identifiant répété dans le fichier";
+      else if (matches.length !== 1) reason = "identifiant absent ou ambigu dans cet organigramme";
+    } else {
+      if (!email) {
+        if (!matchNames || matches.length !== 1 || (identityPair(source) ? incomingPairs.get(identityPair(source)) : incomingNames.get(nameOf(source)))?.length !== 1) reason = "identité manquante ou nom non unique";
+      }
+      else if ((incomingEmails.get(email)?.length ?? 0) > 1) reason = "e-mail répété dans le fichier";
+      else if (matches.length > 1) reason = "plusieurs fiches portent cet e-mail ; téléchargez l’annuaire avec ses identifiants";
+      else if (!matches.length && currentNames.has(nameOf(source))) reason = "e-mail différent pour un nom existant ; utilisez l’annuaire avec ses identifiants";
+    }
+    if (reason || (matches.length === 1 && targetCounts.get(matches[0].id)! > 1)) {
+      ignored += 1;
+      warnings.push(`Ligne ${incoming.sourceLines?.[source.id] ?? "?"} · « ${name} » ignoré : identité à vérifier (${reason ?? "plusieurs lignes visent la même fiche"}).`);
       // N'annonce pas comme départ une personne impliquée dans une ambiguïté.
       for (const candidate of [...matches, ...(currentNames.get(nameOf(source)) ?? [])]) matched.add(candidate.id);
       continue;
@@ -80,9 +116,35 @@ export function planPeopleUpdate(current: Pick<OrgChartFile, "nodes" | "edges">,
     if (existing) {
       for (const [field, label] of fields) {
         const value = source.data[field];
-        if (!value || value === existing.data[field] || (field === "email" && email === emailOf(existing))) continue;
+        if (field === "name" && incoming.mappedFields && !incoming.mappedFields.includes("name")) {
+          const given = source.data.givenName ?? existing.data.givenName;
+          const family = source.data.familyName ?? existing.data.familyName;
+          if (!given || !family || (given === existing.data.givenName && family === existing.data.familyName)) continue;
+          const name = [given, family].join(" ");
+          if (name !== existing.data.name) {
+            patch.name = name;
+            changes.push({ label, before: existing.data.name, after: name });
+          }
+          continue;
+        }
+        if ((!value && (!clearEmpty || !incoming.mappedFields?.includes(field))) || (value ?? "") === (existing.data[field] ?? "") || (field === "email" && email === emailOf(existing))) continue;
         patch[field] = value;
-        changes.push({ label, before: existing.data[field], after: value });
+        changes.push({ label, before: existing.data[field], after: value || "Effacer" });
+      }
+    }
+    if (existing && incoming.qualificationLabels?.length) {
+      const qualifications = new Map(existing.data.qualifications?.map(({ label, value }) => [label, value]));
+      const values = new Map(source.data.qualifications?.map(({ label, value }) => [label, value]));
+      for (const label of incoming.qualificationLabels) {
+        const before = qualifications.get(label);
+        const after = values.get(label);
+        if (before === after || (!after && !clearEmpty)) continue;
+        if (after) qualifications.set(label, after);
+        else qualifications.delete(label);
+        changes.push({ label, before, after: after ?? "Effacer" });
+      }
+      if (changes.some(({ label }) => incoming.qualificationLabels?.includes(label))) {
+        patch.qualifications = Array.from(qualifications, ([label, value]) => ({ label, value }));
       }
     }
     rows.set(source.id, { id: source.id, label: name, existing, source, patch, changes });
@@ -97,8 +159,9 @@ export function planPeopleUpdate(current: Pick<OrgChartFile, "nodes" | "edges">,
     }
     const unresolved = incoming.unresolvedManagers?.[row.id];
     let manager = parentId ? rows.get(parentId) : undefined;
-    if (!manager && unresolved?.reference.includes("@")) {
-      const [candidate, duplicate] = currentEmails.get(personEmail(unresolved.reference)) ?? [];
+    const managerSourceId = incoming.managerSourceIds?.[row.id];
+    if (!manager && unresolved && (managerSourceId || unresolved.reference.includes("@"))) {
+      const [candidate, duplicate] = managerSourceId ? currentIds.get(managerSourceId) ?? [] : currentEmails.get(personEmail(unresolved.reference)) ?? [];
       if (candidate && !duplicate) {
         manager = { id: candidate.id, label: candidate.data.name, existing: candidate, source: candidate, patch: {}, changes: [] };
         resolvedWarnings.add(unresolved.warning);
@@ -106,6 +169,13 @@ export function planPeopleUpdate(current: Pick<OrgChartFile, "nodes" | "edges">,
     }
     if (!manager) {
       if (parentId) warnings.push(`Responsable de « ${row.label} » à vérifier : rattachement conservé.`);
+      if (clearEmpty && row.existing && incoming.managerReferences?.[row.id] === "" && incoming.mappedFields?.some((field) => field === "manager" || field === "managerId")) {
+        const previous = currentParents.get(row.existing.id);
+        if (previous) {
+          row.detachManager = true;
+          row.changes.push({ label: "Responsable", before: currentNamesById.get(previous), after: "Aucun responsable" });
+        }
+      }
       continue;
     }
     const currentParent = row.existing ? currentParents.get(row.existing.id) : undefined;
@@ -119,6 +189,8 @@ export function planPeopleUpdate(current: Pick<OrgChartFile, "nodes" | "edges">,
     arrivals: [...rows.values()].filter((row) => !row.existing),
     missing: current.nodes.filter((node) => !matched.has(node.id)).map((node) => node.data.name),
     warnings: warnings.filter((warning) => !resolvedWarnings.has(warning)),
+    unchanged: [...rows.values()].filter((row) => row.existing && !row.changes.length).length,
+    ignored,
   };
 }
 
@@ -162,6 +234,8 @@ export function applyPeopleUpdate(
   const skipped: string[] = [];
   const ids = new Set(nodes.map((node) => node.id));
   const proposals = new Map<string, { source: string; target: string; label: string }>();
+  const detached = new Set(updates.filter((row) => row.detachManager).map((row) => row.existing!.id));
+  const baseEdges = detached.size ? file.edges.filter((edge) => !(isHierarchyEdge(edge) && detached.has(edge.target))) : file.edges;
   for (const row of [...updates, ...arrivals]) {
     if (!row.manager) continue;
     const source = row.manager.imported ? newIds.get(row.manager.id) : row.manager.id;
@@ -177,7 +251,7 @@ export function applyPeopleUpdate(
   // libérer un chemin qui serait cyclique en appliquant les lignes une à une.
   while (proposals.size) {
     const projected = [
-      ...file.edges.filter((edge) => !(isHierarchyEdge(edge) && proposals.has(edge.target))),
+      ...baseEdges.filter((edge) => !(isHierarchyEdge(edge) && proposals.has(edge.target))),
       ...[...proposals.values()].map(({ source, target }) => ({ id: target, source, target })),
     ];
     const invalid = [...proposals.values()].filter(({ source, target }) => wouldCreateHierarchyCycle(projected, source, target));
@@ -189,8 +263,8 @@ export function applyPeopleUpdate(
   }
 
   const edges: OrgEdge[] = proposals.size ? [
-    ...file.edges.filter((edge) => !(isHierarchyEdge(edge) && proposals.has(edge.target))),
+    ...baseEdges.filter((edge) => !(isHierarchyEdge(edge) && proposals.has(edge.target))),
     ...[...proposals.values()].map(({ source, target }) => ({ id: newId(), source, target, kind: "hierarchy" as const })),
-  ] : file.edges;
+  ] : baseEdges;
   return { nodes: nodes.length === file.nodes.length && nodes.every((node, index) => node === file.nodes[index]) ? file.nodes : nodes, edges, skipped };
 }

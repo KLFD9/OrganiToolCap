@@ -33,6 +33,15 @@ describe("escapeCsvCell", () => {
 });
 
 describe("buildPeopleCsv", () => {
+  it("exporte les identifiants et restaure les responsables homonymes sans confondre leurs copies", () => {
+    const { nodes } = org();
+    nodes[1].data.name = nodes[0].data.name;
+    nodes[1].data.email = nodes[0].data.email;
+    const incoming = importPeopleCsv(buildPeopleCsv(nodes, [{ id: "h", source: nodes[1].id, target: nodes[2].id }], true));
+    expect(incoming.sourceIds).toEqual({ "import-1": "a", "import-2": "b", "import-3": "c" });
+    expect(incoming.edges).toEqual([{ id: "import-edge-3", source: "import-2", target: "import-3" }]);
+    expect(incoming.ambiguousManagerTargets).toBeUndefined();
+  });
   it("génère l'en-tête standard et une ligne par membre avec son responsable", () => {
     const { nodes, edges } = org();
     const csv = buildPeopleCsv(nodes, edges);

@@ -29,7 +29,9 @@ import {
 } from "lucide-react";
 import { hasSameDocument, useOrgChartStore } from "../store/useOrgChartStore";
 import { openOrgChartFile, parseOrgChartFile, saveOrgChartFile, FileFormatError } from "../lib/fileIO";
-import { importPeopleCsv, CsvFormatError, type CsvImportResult } from "../lib/csvImport";
+import { CsvFormatError, type CsvImportResult } from "../lib/csvImport";
+import { preparePeopleCsv } from "../lib/peopleTable";
+import { ExcelWorkflowDialog, type SpreadsheetMode } from "./ExcelWorkflowDialog";
 import type { WorkbookSheet } from "../lib/xlsxImport";
 import type { OrgChartDiff } from "../lib/orgChartDiff";
 import { availableAreaForSetup, DEFAULT_PAGE } from "../lib/readability";
@@ -54,6 +56,8 @@ interface ToolbarProps {
   onTogglePresentation: () => void;
   directoryOpen: boolean;
   onToggleDirectory: () => void;
+  spreadsheetMode: SpreadsheetMode | null;
+  onSpreadsheetModeChange: (mode: SpreadsheetMode | null) => void;
 }
 
 function motionDuration(ms: number): number {
@@ -73,6 +77,8 @@ export function Toolbar({
   onTogglePresentation,
   directoryOpen,
   onToggleDirectory,
+  spreadsheetMode,
+  onSpreadsheetModeChange,
 }: ToolbarProps) {
   const title = useOrgChartStore((s) => s.meta.title);
   const isDirty = useOrgChartStore((s) => s.isDirty);
@@ -111,7 +117,7 @@ export function Toolbar({
   const [diffResult, setDiffResult] = useState<{ referenceName: string; diff: OrgChartDiff } | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState<{ fileName: string; snapshot: ReturnType<typeof useOrgChartStore.getState>; file: OrgChartFile; plan: PeopleUpdatePlan } | null>(null);
-  const updateInputRef = useRef<HTMLInputElement>(null);
+  const fileModeRef = useRef<SpreadsheetMode>("create");
   const csvInputRef = useRef<HTMLInputElement>(null);
   const compareInputRef = useRef<HTMLInputElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -247,19 +253,19 @@ export function Toolbar({
     }
   };
 
-  const reviewPeopleUpdate = (fileName: string, result: CsvImportResult, snapshot: ReturnType<typeof useOrgChartStore.getState>) => {
+  const reviewPeopleUpdate = (fileName: string, result: CsvImportResult, snapshot: ReturnType<typeof useOrgChartStore.getState>, clearEmpty: boolean, matchNames: boolean) => {
     if (!hasSameDocument(snapshot, useOrgChartStore.getState())) {
       setError("Le document a changé. Rouvrez le fichier pour recalculer les écarts.");
       return;
     }
-    setPendingUpdate({ fileName, snapshot, file: snapshot.toFile(), plan: planPeopleUpdate(snapshot, result) });
+    setPendingUpdate({ fileName, snapshot, file: snapshot.toFile(), plan: planPeopleUpdate(snapshot, result, clearEmpty, matchNames) });
   };
 
-  const handleImportPeople = async (e: React.ChangeEvent<HTMLInputElement>, update = false) => {
+  const handleImportPeople = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = "";
     if (!f) return;
-    const snapshot = update ? useOrgChartStore.getState() : undefined;
+    const snapshot = fileModeRef.current === "update" ? useOrgChartStore.getState() : undefined;
     setError(null);
     setNotice(null);
     try {
@@ -271,9 +277,7 @@ export function Toolbar({
         return;
       }
       const text = await f.text();
-      const result = importPeopleCsv(text);
-      if (snapshot) reviewPeopleUpdate(f.name, result, snapshot);
-      else setPendingCsv({ fileName: f.name, result });
+      setPendingWorkbook({ fileName: f.name, sheets: [preparePeopleCsv(text)], snapshot });
     } catch (err) {
       setError(err instanceof CsvFormatError ? err.message : "Impossible d’importer ce fichier Excel ou CSV.");
       console.error(err);
@@ -397,6 +401,10 @@ export function Toolbar({
   const menuItem = `flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-xs transition-colors ${
     themeMode === "dark" ? "text-zinc-300 hover:bg-zinc-800" : "text-zinc-700 hover:bg-zinc-100"
   }`;
+  const excelMenuItem = <button type="button" data-action="import-csv" className={menuItem} onClick={() => {
+    closeMenus();
+    onSpreadsheetModeChange(nodes.length ? "update" : "create");
+  }}><FileSpreadsheet className="h-4 w-4 shrink-0 text-zinc-400" /><span><b className="block font-semibold">Excel / CSV</b><small className="text-zinc-500 dark:text-zinc-400">Créer ou actualiser</small></span></button>;
 
   return (
     <div ref={toolbarRef} className={`relative z-20 flex h-14 w-full shrink-0 items-center gap-1 border-b px-2 transition-colors sm:gap-3 sm:px-3 ${
@@ -432,8 +440,7 @@ export function Toolbar({
           <div className={`${menuPanel} left-0`}>
             <button className={menuItem} onClick={() => { closeMenus(); onNewClick(); }}><FilePlus2 className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Nouveau</b><small className="text-zinc-400">Créer un autre organigramme</small></span></button>
             <button data-action="open" className={menuItem} onClick={() => { closeMenus(); void handleOpen(); }}><FolderOpen className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Ouvrir</b><small className="text-zinc-400">Fichier OrganiTool</small></span></button>
-            <button data-action="import-csv" className={menuItem} onClick={() => { closeMenus(); csvInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Importer Excel / CSV</b><small className="text-zinc-400">Créer depuis une liste locale</small></span></button>
-            <button type="button" className={menuItem} onClick={() => { closeMenus(); updateInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Mettre à jour depuis Excel / CSV</span></button>
+            {excelMenuItem}
         <button className={menuItem} onClick={() => { closeMenus(); compareInputRef.current?.click(); }}><GitCompareArrows className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Comparer deux versions</b><small className="text-zinc-400">Mesurer les évolutions localement</small></span></button>
             <button className={menuItem} onClick={() => { closeMenus(); if (!useOrgChartStore.getState().isDirty || window.confirm("Remplacer le document actuel par l’exemple ? Les modifications non enregistrées seront perdues.")) loadFile(demoCompany); }}><Sparkles className="h-4 w-4 text-zinc-400" /><span><b className="block font-semibold">Voir l’exemple</b><small className="text-zinc-400">Société Horizon</small></span></button>
             <div className="my-1 h-px bg-zinc-100 dark:bg-zinc-800" />
@@ -469,8 +476,7 @@ export function Toolbar({
         </summary>
         <div className={`${menuPanel} left-0 grid w-72 grid-cols-2 gap-1`}>
           <button data-action="open" className={menuItem} onClick={() => { closeMenus(); void handleOpen(); }}><FolderOpen className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Ouvrir</span></button>
-          <button data-action="import-csv" className={menuItem} onClick={() => { closeMenus(); csvInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Excel / CSV</span></button>
-          <button type="button" className={menuItem} onClick={() => { closeMenus(); updateInputRef.current?.click(); }}><FileSpreadsheet className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Mettre à jour depuis Excel / CSV</span></button>
+          {excelMenuItem}
         <button className={menuItem} onClick={() => { closeMenus(); compareInputRef.current?.click(); }}><GitCompareArrows className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Comparer</span></button>
           <button disabled={busy} className={menuItem} onClick={() => { closeMenus(); void handleAutoLayout(); }}><Wand2 className="h-4 w-4 text-primary-500" /><span className="font-semibold">Réorganiser</span></button>
           <button className={menuItem} onClick={showAll}><Maximize className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Tout afficher</span></button>
@@ -482,7 +488,6 @@ export function Toolbar({
       </details>
 
       <input ref={csvInputRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/tab-separated-values" className="hidden" onChange={(event) => void handleImportPeople(event)} />
-      <input ref={updateInputRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(event) => void handleImportPeople(event, true)} />
       <input ref={compareInputRef} type="file" accept=".json,.orgchart.json,application/json" className="hidden" onChange={handleCompareFile} />
 
       <div className="mx-auto flex shrink-0 rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-900" role="group" aria-label="Changer de vue">
@@ -555,6 +560,11 @@ export function Toolbar({
       </div>
 
       {(error || notice) && <div role="status" className={`absolute left-1/2 top-[calc(100%+8px)] z-50 -translate-x-1/2 rounded-lg border px-4 py-2 text-xs shadow-lg ${error ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300" : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"}`}>{error ?? notice}</div>}
+      {spreadsheetMode && <ExcelWorkflowDialog mode={spreadsheetMode} onModeChange={onSpreadsheetModeChange} onCancel={() => onSpreadsheetModeChange(null)} onChooseFile={() => {
+        fileModeRef.current = spreadsheetMode;
+        onSpreadsheetModeChange(null);
+        csvInputRef.current?.click();
+      }} />}
       {pendingCsv && (
         <CsvImportDialog
           fileName={pendingCsv.fileName}
@@ -572,9 +582,10 @@ export function Toolbar({
           fileName={pendingWorkbook.fileName}
           sheets={pendingWorkbook.sheets}
           themeMode={themeMode}
+          updating={Boolean(pendingWorkbook.snapshot)}
           onCancel={() => setPendingWorkbook(null)}
-          onConfirm={(result) => {
-            if (pendingWorkbook.snapshot) reviewPeopleUpdate(pendingWorkbook.fileName, result, pendingWorkbook.snapshot);
+          onConfirm={(result, clearEmpty, matchNames) => {
+            if (pendingWorkbook.snapshot) reviewPeopleUpdate(pendingWorkbook.fileName, result, pendingWorkbook.snapshot, clearEmpty, matchNames);
             else setPendingCsv({ fileName: pendingWorkbook.fileName, result });
             setPendingWorkbook(null);
           }}
@@ -610,7 +621,9 @@ export function Toolbar({
             setPendingUpdate(null);
           }}
         >
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">{pendingUpdate.fileName} · Les fiches sont rapprochées par e-mail unique. Les cellules vides conservent les valeurs actuelles.</p>
+          <p className="break-all text-sm text-zinc-600 dark:text-zinc-400">{pendingUpdate.fileName}</p>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">{pendingUpdate.plan.updates.length} fiche(s) modifiée(s) · {pendingUpdate.plan.unchanged} inchangée(s) · {pendingUpdate.plan.arrivals.length} nouvelle(s) · {pendingUpdate.plan.ignored} ligne(s) ignorée(s).</p>
+          <p className="text-xs text-zinc-600 dark:text-zinc-400">Les valeurs effacées sont indiquées ci-dessous. Les nouvelles cartes sont décochées par défaut ; cochez aussi leur responsable s’il s’agit d’une nouvelle carte.</p>
           {pendingUpdate.plan.missing.length > 0 && (
             <details><summary className="cursor-pointer text-sm font-medium">Absents de la liste · {pendingUpdate.plan.missing.length} conservés</summary>
               <ul className="mt-2 list-inside list-disc text-sm">{pendingUpdate.plan.missing.map((name, index) => <li key={index}>{name}</li>)}</ul>

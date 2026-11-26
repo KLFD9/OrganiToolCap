@@ -17,6 +17,7 @@ export type OrgNodeStyle = z.infer<typeof OrgNodeStyleSchema>;
 export const OrgDisplayOptionsSchema = z.object({
   showPhotos: z.boolean().optional(),
   showRoles: z.boolean().optional(),
+  showQualifications: z.boolean().optional(),
   showDepartments: z.boolean().optional(),
   showEmails: z.boolean().optional(),
   showPhones: z.boolean().optional(),
@@ -36,10 +37,12 @@ export const OrgThemeSchema = z.object({
 export type OrgTheme = z.infer<typeof OrgThemeSchema>;
 
 /** Options d'affichage effectives : tout est affiché par défaut. */
-export function resolveDisplay(theme: Pick<OrgTheme, "display">): Required<OrgDisplayOptions> {
+export function resolveDisplay(theme: Pick<OrgTheme, "display"> & Partial<Pick<OrgTheme, "nodeStyle">>): Required<OrgDisplayOptions> & { departmentOnBorder: boolean } {
   return {
     showPhotos: theme.display?.showPhotos ?? true,
     showRoles: theme.display?.showRoles ?? true,
+    departmentOnBorder: theme.nodeStyle === "minimal",
+    showQualifications: theme.display?.showQualifications ?? true,
     showDepartments: theme.display?.showDepartments ?? true,
     showEmails: theme.display?.showEmails ?? true,
     showPhones: theme.display?.showPhones ?? true,
@@ -48,11 +51,14 @@ export function resolveDisplay(theme: Pick<OrgTheme, "display">): Required<OrgDi
 
 export const OrgNodeDataSchema = z.object({
   name: z.string(),
+  givenName: z.string().optional(),
+  familyName: z.string().optional(),
   role: z.string().optional(),
   department: z.string().optional(),
   email: z.string().optional(),
   phone: z.string().optional(),
   avatarUrl: z.string().optional(),
+  qualifications: z.array(z.object({ label: z.string().min(1), value: z.string().min(1) })).optional(),
 });
 export type OrgNodeData = z.infer<typeof OrgNodeDataSchema>;
 

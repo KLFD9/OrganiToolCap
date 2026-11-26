@@ -161,4 +161,17 @@ describe("buildEditableSpec", () => {
     expect(full.cards[0].role).toBe("DG");
     expect(full.cards[0].department).toBe("Direction");
   });
+
+  it("prépare le nom et les habilitations pour les exports selon leur affichage", () => {
+    const nodes: OrgNode[] = [{ id: "a", position: { x: 0, y: 0 }, data: {
+      name: "Camille Le Gall", givenName: "Camille", familyName: "Le Gall", role: "Technicienne",
+      qualifications: [{ label: "Mécanique", value: "M1" }],
+    } }];
+    const shown = buildEditableSpec(nodes, [], { ...glassCapTheme, display: { showRoles: false } }, AREA);
+    expect(shown.cards[0]).toMatchObject({ name: "Camille LE GALL", qualifications: "Méc. : M1" });
+    expect(shown.cards[0].role).toBeUndefined();
+    const hidden = buildEditableSpec(nodes, [], { ...glassCapTheme, display: { showQualifications: false } }, AREA);
+    expect(hidden.cards[0].qualifications).toBeUndefined();
+    expect(hidden.cards[0].role).toBe("Technicienne");
+  });
 });
