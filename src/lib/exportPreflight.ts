@@ -8,6 +8,7 @@ export interface ExportPreflightIssue {
   code:
     | "empty-page"
     | "hidden-branches"
+    | "placeholder"
     | "missing-name"
     | "missing-title"
     | "nodes-outside-pages"
@@ -199,6 +200,17 @@ export function analyzeExportPreflight(input: ExportPreflightInput): ExportPrefl
       });
     }
   }
+
+  const showRoles = resolveDisplay(input.theme).showRoles;
+  const provisional = input.nodes.filter(({ id, data }) => exportedNodeIds.has(id) &&
+    (/^nouveau membre$/i.test(data.name.trim()) || (showRoles && /^poste$/i.test(data.role?.trim() ?? ""))));
+  if (provisional.length) issues.push({
+    code: "placeholder",
+    severity: "warning",
+    title: "Fiches provisoires · " + provisional.length,
+    detail: "Remplacez « Nouveau membre » ou « Poste » avant diffusion.",
+    nodeIds: provisional.map(n => n.id),
+  });
 
   const unnamedIds = input.nodes
     .filter((node) => exportedNodeIds.has(node.id) && !node.data.name.trim())

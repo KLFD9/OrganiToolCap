@@ -1065,6 +1065,12 @@ function BranchAction({ id }: { id: string }) {
         state.setNodePositions(plan);
         setNotice("Branche rangée.");
       }}>Ranger la branche</button>
+    <button type="button" className="ml-1 rounded-md px-2 py-1.5 font-semibold hover:bg-zinc-500/10"
+      title="Sélectionner toute la branche, puis la déplacer avec la souris ou les flèches"
+      onClick={() => {
+          useOrgChartStore.getState().selectBranch(id);
+          document.querySelector<HTMLElement>("[data-editor-canvas]")?.focus({ preventScroll: true });
+        }}>Sélectionner la branche</button>
     <div role="status" className="mt-1 font-normal">{notice}</div>
   </div>;
 }

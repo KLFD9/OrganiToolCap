@@ -24,6 +24,10 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 
 ## Fonctionnalités
 
+- **Sélectionner la branche** depuis le panneau du responsable ou par clic droit. Les sous-équipes repliées se déplient. Faites glisser les cartes sélectionnées ensemble ou utilisez les flèches. Les liens fonctionnels seuls ne rattachent personne à cette sélection. Vérifiez le cadre de page après déplacement.
+- **Comparer un import** en sélectionnant un champ dans l’aperçu. Le filtre ne change pas les cases cochées. « Tout voir » permet de relire la sélection complète. La validation applique toutes les modifications des fiches cochées.
+- **Relire avant export** en vérifiant les avertissements concernant « Nouveau membre » et « Poste ». Ils tiennent compte des cartes exportées et de l’affichage des postes.
+
 - **Modifier une carte** en double-cliquant sur son nom ou son poste. Passez au champ suivant avec Tab. Entrée ou un clic à l’extérieur valide la fiche en une seule opération. Échap annule la saisie.
 - **Ranger une équipe** en sélectionnant son responsable puis « Ranger la branche » dans le panneau de propriétés. Le responsable reste en place. Dépliez d’abord toute l’équipe. Le rangement est annulable et ne déplace aucune autre équipe.
 - **Vérifier le tableur** avant l’import. Les lignes sans nom, les adresses suspectes et les doublons d’adresse ou d’identifiant apparaissent au-dessus de « Correspondance des colonnes ». Dépliez cette rubrique pour corriger les associations.
@@ -57,6 +61,8 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 - **Confort** : annuler/rétablir (50 niveaux), recherche de membre, regroupement visuel par pôle, mode présentation, thème clair/sombre de l'éditeur, déplacement précis au clavier (flèches), `prefers-reduced-motion` respecté.
 
 ### Raccourcis clavier
+
+**Ctrl + Maj + K** (ou **Cmd + Maj + K**) ouvre les commandes dans les deux vues. Tapez « Excel » ou « PDF », puis utilisez les flèches et Entrée. Dans l’organigramme, **Ctrl + K** recherche aussi les membres et les pages. Le préfixe `>` limite les résultats aux commandes.
 
 Dans les menus de la barre supérieure, utilisez ↑ et ↓ pour parcourir les commandes disponibles, Début et Fin pour aller aux extrémités, puis Entrée pour choisir. Dans la recherche de l’annuaire, Échap efface le texte sans retirer les filtres d’entité ou de page.
 

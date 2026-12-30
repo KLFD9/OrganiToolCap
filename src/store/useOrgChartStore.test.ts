@@ -11,6 +11,25 @@ describe("useOrgChartStore", () => {
     useOrgChartStore.getState().loadFile(createBlankChart("blank"));
   });
 
+  it("sélectionne la branche repliée sans ajouter les liens fonctionnels ni modifier le fichier", () => {
+    const store = useOrgChartStore.getState();
+    const root = store.nodes[0].id;
+    store.addNode(root);
+    const child = useOrgChartStore.getState().nodes[1].id;
+    store.addNode(child);
+    store.addNode();
+    const { nodes, edges } = useOrgChartStore.getState();
+    useOrgChartStore.setState({ collapsedNodeIds: [root, child], edges: [...edges,
+      { id: "aux", source: root, target: nodes[3].id, kind: "dotted" }] });
+    const before = useOrgChartStore.getState();
+    store.selectBranch(root);
+    const after = useOrgChartStore.getState();
+    expect(after.selectedNodeIds).toEqual(nodes.slice(0, 3).map(n => n.id));
+    expect(after.collapsedNodeIds).toEqual([]);
+    expect(after.past).toBe(before.past);
+    expect(after.nodes).toBe(before.nodes);
+  });
+
   it("ne valide que la version réellement enregistrée et conserve les nouvelles modifications", () => {
     const store = useOrgChartStore.getState();
     store.setTitle("Version enregistrée");

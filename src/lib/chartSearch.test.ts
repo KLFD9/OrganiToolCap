@@ -1,3 +1,4 @@
+import { matchesCommand } from "./chartSearch";
 import { describe, expect, it } from "vitest";
 import { buildChartSearchIndex, searchChart } from "./chartSearch";
 import type { OrgFrame, OrgNode } from "../types/orgchart";
@@ -44,4 +45,10 @@ describe("searchChart", () => {
     expect(searchChart("maelle martin", index).map(({ id }) => id)).toEqual(["second", "first"]);
   });
 
+});
+
+it("retrouve une commande par mots sans accents ni ordre imposé", () => {
+  expect(matchesCommand("Exporter PDF et PowerPoint", "pdf EXP")).toBe(true);
+  expect(matchesCommand("Changer de thème", "theme")).toBe(true);
+  expect(matchesCommand("Annuaire", "annuaire excel")).toBe(false);
 });

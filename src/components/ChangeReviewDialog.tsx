@@ -1,3 +1,4 @@
+import { filterReview } from "../lib/reviewFilter";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 
@@ -5,6 +6,7 @@ export interface ReviewRow {
   id: string;
   label: string;
   detail?: ReactNode;
+  fields?: string[];
 }
 
 export function ChangeReviewDialog({ title, groups, children, applyLabel = "Appliquer", onCancel, onApply }: {
@@ -16,6 +18,8 @@ export function ChangeReviewDialog({ title, groups, children, applyLabel = "Appl
   onApply: (ids: ReadonlySet<string>) => void | Promise<void>;
 }) {
   const [selected, setSelected] = useState(() => new Set(groups.flatMap(({ rows, initiallySelected = true }) => initiallySelected ? rows.map(({ id }) => id) : [])));
+  const [field, setField] = useState("");
+  const { fields, visible, hiddenCount } = filterReview(groups, field, selected);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const hasChanges = groups.some(({ rows }) => rows.length > 0);
@@ -43,7 +47,14 @@ export function ChangeReviewDialog({ title, groups, children, applyLabel = "Appl
       </header>
       <div className="min-h-0 space-y-4 overflow-auto px-4 py-3">
         {children}
-        {groups.filter(({ rows }) => rows.length).map((group) => {
+        {fields.length > 0 && <label className="flex items-center justify-between gap-2 text-sm">Afficher
+          <select className="min-w-0 rounded-lg border border-zinc-500/30 bg-transparent p-2 dark:bg-zinc-950" value={field}
+            onChange={event => setField(event.target.value)}>
+            <option value="">Tous les changements</option>
+            {fields.map(name => <option key={name}>{name}</option>)}
+          </select>
+        </label>}
+        {visible.filter(({ rows }) => rows.length).map((group) => {
           const count = group.rows.filter(({ id }) => selected.has(id)).length;
           const allSelected = count === group.rows.length;
           return (
@@ -51,7 +62,7 @@ export function ChangeReviewDialog({ title, groups, children, applyLabel = "Appl
               <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3">
                 <h3 className="text-sm font-semibold">{group.title} <span className="font-normal text-zinc-600 dark:text-zinc-400">{count}/{group.rows.length}</span></h3>
                 {group.rows.length > 1 && (
-                  <button type="button" disabled={busy} aria-label={`${allSelected ? "Tout désélectionner" : "Tout sélectionner"} · ${group.title}`} className="min-h-8 rounded px-1 text-xs font-medium text-primary-700 hover:underline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300" onClick={() => {
+                  <button type="button" disabled={busy} aria-label={`${allSelected ? "Désélectionner les lignes visibles" : "Sélectionner les lignes visibles"} · ${group.title}`} className="min-h-8 rounded px-1 text-xs font-medium text-primary-700 hover:underline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300" onClick={() => {
                     setSelected((previous) => {
                       const next = new Set(previous);
                       for (const { id } of group.rows) {
@@ -60,7 +71,7 @@ export function ChangeReviewDialog({ title, groups, children, applyLabel = "Appl
                       }
                       return next;
                     });
-                  }}>{allSelected ? "Tout désélectionner" : "Tout sélectionner"}</button>
+                  }}>{allSelected ? "Désélectionner" : "Sélectionner"} {field ? "les lignes visibles" : "tout"}</button>
                 )}
               </div>
               {group.rows.map(({ id, label, detail }) => (
@@ -87,6 +98,7 @@ export function ChangeReviewDialog({ title, groups, children, applyLabel = "Appl
           dialogRef.current?.close();
           onCancel();
         }}>{hasChanges ? "Annuler" : "Fermer"}</button>
+        {hiddenCount > 0 && <button type="button" className="mr-auto text-xs font-medium text-amber-800 underline dark:text-amber-200" onClick={() => setField("")}>{hiddenCount} {hiddenCount === 1 ? "fiche masquée incluse" : "fiches masquées incluses"} · Tout voir</button>}
         {hasChanges && <button type="button" disabled={busy || !selected.size} className="min-h-10 rounded-lg bg-primary-700 px-4 text-sm font-semibold text-white disabled:opacity-50" onClick={async () => {
           setBusy(true);
           setError(false);

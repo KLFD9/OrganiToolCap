@@ -1,11 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { FileText, Search, UserRound, X } from "lucide-react";
-import { buildChartSearchIndex, searchChart, type ChartSearchResult } from "../lib/chartSearch";
+import { Command, FileText, Search, UserRound, X } from "lucide-react";
+import { matchesCommand, buildChartSearchIndex, searchChart, type ChartSearchResult } from "../lib/chartSearch";
 import { useOrgChartStore } from "../store/useOrgChartStore";
 
-const resultKey = (result: ChartSearchResult) => `${result.kind}-${result.id ?? "implicit"}`;
+type Action = { label: string; run: () => void };
+type Result = ChartSearchResult | (Action & { kind: "command"; id: string; context: string });
+const resultKey = (result: Result) => `${result.kind}-${result.id ?? "implicit"}`;
 
-export function ChartSearch({ onSelect }: { onSelect: (result: ChartSearchResult) => void }) {
+export function ChartSearch({ onSelect, actions, directory }: { directory: boolean; actions: Action[]; onSelect: (result: ChartSearchResult) => void }) {
   const nodes = useOrgChartStore((s) => s.nodes);
   const frames = useOrgChartStore((s) => s.frames);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -14,16 +16,22 @@ export function ChartSearch({ onSelect }: { onSelect: (result: ChartSearchResult
   const listId = useId();
   const [query, setQuery] = useState("");
   const [activeKey, setActiveKey] = useState<string>();
-  const hasQuery = Boolean(query.trim());
+  const commandsOnly = query.trimStart().startsWith(">");
+  const hasQuery = !commandsOnly && Boolean(query.trim());
   const index = useMemo(() => hasQuery ? buildChartSearchIndex(nodes, frames) : [], [hasQuery, nodes, frames]);
-  const results = useMemo<ChartSearchResult[]>(() => hasQuery ? searchChart(query, index) :
+  const matches = useMemo<ChartSearchResult[]>(() => hasQuery ? searchChart(query, index) :
     frames.map((frame, i) => ({ kind: "page", id: frame.id, label: frame.name || `Page ${i + 1}`, context: `Page ${i + 1}` })),
   [frames, hasQuery, query, index]);
+  const commands: Result[] = actions.filter(action => matchesCommand(action.label, query.trimStart().replace(/^>/, "")))
+    .map(action => ({ ...action, id: action.label, kind: "command", context: "Commande" }));
+  const results = commandsOnly ? commands : [...matches, ...commands];
   const matchedIndex = results.findIndex((result) => resultKey(result) === activeKey);
   const activeIndex = matchedIndex >= 0 ? matchedIndex : 0;
 
-  const open = () => {
+  const open = (commands = false) => {
     if (dialog.current?.open) return;
+    setQuery(commands ? "> " : "");
+    setActiveKey(undefined);
     dialog.current?.showModal();
     input.current?.focus();
   };
@@ -31,35 +39,37 @@ export function ChartSearch({ onSelect }: { onSelect: (result: ChartSearchResult
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (
-        event.defaultPrevented || event.repeat || event.altKey || event.shiftKey ||
+        event.defaultPrevented || event.repeat || event.altKey || event.isComposing || (directory && !event.shiftKey) ||
         !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" ||
         document.querySelector('dialog[open], [aria-modal="true"]')
       ) return;
       event.preventDefault();
-      open();
+      open(event.shiftKey);
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [directory]);
 
-  const pick = (result: ChartSearchResult) => {
+  const pick = (result: Result) => {
     dialog.current?.close();
-    onSelect(result);
+    if (result.kind === "command") result.run();
+    else onSelect(result);
   };
 
   return (
     <>
-      <button
+      {!directory && <button
         type="button"
         aria-haspopup="dialog"
-        aria-label="Rechercher un membre ou une page"
-        title="Rechercher un membre ou une page (Ctrl/Cmd+K)"
-        onClick={open}
+        aria-keyshortcuts="Control+k Meta+k Control+Shift+k Meta+Shift+k"
+        aria-label="Rechercher un membre, une page ou une commande"
+        title="Rechercher un membre, une page ou une commande (Ctrl/Cmd+K)"
+        onClick={() => open()}
         className="flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-zinc-300 dark:hover:bg-zinc-800 md:border md:border-zinc-200 md:px-3 dark:md:border-zinc-800"
       >
         <Search aria-hidden="true" className="size-4" />
         <span className="hidden md:inline">Rechercher…</span>
-      </button>
+      </button>}
 
       <dialog
         ref={dialog}
@@ -73,16 +83,16 @@ export function ChartSearch({ onSelect }: { onSelect: (result: ChartSearchResult
           <input
             ref={input}
             role="combobox"
-            aria-label="Membres et pages"
+            aria-label="Membres, pages et commandes"
             aria-autocomplete="list"
             aria-controls={listId}
             aria-expanded={results.length > 0}
             aria-activedescendant={results.length ? `${listId}-${activeIndex}` : undefined}
             autoComplete="off"
             value={query}
-            placeholder="Nom, téléphone, e-mail, entité ou page…"
+            placeholder="Membre, page ou commande · > pour les commandes"
             className="h-10 min-w-0 flex-1 rounded-md px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-            onChange={(event) => { setQuery(event.target.value); setActiveKey(undefined); }}
+            onChange={(event) => { setQuery(event.target.value); setActiveKey(undefined); list.current?.scrollTo(0, 0); }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || !results.length) return;
               if (event.key === "Enter") {
@@ -104,13 +114,13 @@ export function ChartSearch({ onSelect }: { onSelect: (result: ChartSearchResult
         </div>
         {query.trim() && (
           <p role="status" className={results.length ? "sr-only" : "p-3 text-sm text-zinc-600 dark:text-zinc-400"}>
-            {results.length ? `${results.length} résultat${results.length > 1 ? "s" : ""}` : "Aucun résultat. Essayez un nom, un poste, un pôle ou un numéro de page."}
+            {results.length ? `${results.length} résultat${results.length > 1 ? "s" : ""}` : "Aucun résultat. Essayez un autre mot."}
           </p>
         )}
         <ul ref={list} id={listId} role="listbox" aria-label="Résultats" hidden={!results.length} className="max-h-[min(55dvh,24rem)] overflow-y-auto p-1">
           {results.map((result, index) => {
             const active = index === activeIndex;
-            const Icon = result.kind === "page" ? FileText : UserRound;
+            const Icon = result.kind === "command" ? Command : result.kind === "page" ? FileText : UserRound;
             return (
               <li
                 key={resultKey(result)}

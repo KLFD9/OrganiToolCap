@@ -49,7 +49,9 @@ Comparer la [carte avec accents](apercus/carte-cap.png) et la [carte de compatib
 
 **Remplacement.** Le référent corrige la fiche, enregistre le document et régénère la carte. La date de production figure dans le nom des fichiers. En cas de deuxième édition le même jour, préciser l’heure dans le message. Le collaborateur remplace son favori, supprime la copie obsolète et confirme la réception. Un destinataire ayant déjà importé le VCF doit corriger son contact. À un départ, traiter le numéro et l’adresse auprès des services concernés.
 
-**Évolution possible.** Si les changements deviennent fréquents, un QR contenant une URL stable pourrait pointer vers une page individuelle statique sur un hébergement approuvé. Aucun besoin de base pour remplacer le fichier publié, mais il faut gérer accès, publication et retrait. Un lien transférable ne garantit pas la confidentialité. La consultation demanderait une connexion et les contacts déjà importés resteraient inchangés. Cette option n’est pas activée.
+**Fiche en ligne facultative.** Sur une carte individuelle, choisir « Fiche en ligne » puis coller l’adresse HTTPS permanente d’une page déjà publiée par CAP. Le QR contient uniquement cette adresse. OrganiTool ne consulte pas la page, ne la publie pas et ne conserve pas le lien après fermeture de la fiche. Éviter les liens privés ou temporaires. Vérifier le résultat sur un téléphone extérieur à l’entreprise avant diffusion.
+
+Pour modifier la page, son gestionnaire met à jour le contenu à la même adresse. Prévoir le retrait de cette page en cas de départ. Le scan nécessite une connexion. Il faut remplacer l’image et le VCF si leurs coordonnées changent. Les lots restent hors ligne.
 
 ## Choix de conception
 

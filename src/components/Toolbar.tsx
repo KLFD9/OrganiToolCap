@@ -541,7 +541,19 @@ export function Toolbar({
       </div>
 
       <div className="ml-auto flex items-center gap-1">
-        {!directoryOpen && <ChartSearch onSelect={handleSearchSelect} />}
+        <ChartSearch directory={directoryOpen} onSelect={handleSearchSelect} actions={[
+          { label: directoryOpen ? "Afficher l’organigramme" : "Ouvrir l’annuaire", run: onToggleDirectory },
+          { label: "Importer Excel / CSV", run: () => onSpreadsheetModeChange(nodes.length ? "update" : "create") },
+          { label: "Ouvrir un fichier", run: () => void handleOpen() },
+          { label: "Comparer deux versions", run: () => compareInputRef.current?.click() },
+          ...(!saving ? [{ label: "Enregistrer une copie", run: () => void handleSave(true) }] : []),
+          ...(nodes.length && !busy ? [
+            { label: "Exporter l’organigramme PDF / PNG / PowerPoint", run: () => { if (directoryOpen) onToggleDirectory(); onExportClick(); } },
+            { label: "Tout afficher", run: showAll },
+            { label: "Mode présentation", run: onTogglePresentation },
+          ] : []),
+          { label: "Changer de thème", run: onToggleTheme },
+        ]} />
         <button aria-label="Annuler" title="Annuler (Ctrl+Z)" onClick={undo} disabled={!canUndo} className={`${iconButton} hidden lg:flex`}><Undo2 className="h-4 w-4" /></button>
         <button aria-label="Rétablir" title="Rétablir (Ctrl+Maj+Z)" onClick={redo} disabled={!canRedo} className={`${iconButton} hidden lg:flex`}><Redo2 className="h-4 w-4" /></button>
         <button aria-label="Changer de thème" title="Mode clair / sombre" onClick={onToggleTheme} className={`${iconButton} hidden sm:flex`}>{themeMode === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
@@ -644,7 +656,13 @@ export function Toolbar({
             { title: "Changements", rows: pendingUpdate.plan.updates.map((row) => ({
               id: row.id,
               label: row.label,
-              detail: row.changes.map(({ label, before, after }) => <span key={label} className="block">{label} · {before || "—"} → {after}</span>),
+              fields: row.changes.map(change => change.label),
+              detail: row.changes.map(({ label, before, after }) => <span key={label} className="mt-1 grid grid-cols-[1fr_auto_1fr] items-start gap-x-2">
+                <strong className="col-span-3 mb-0.5 font-medium">{label}</strong>
+                <span><span className="sr-only">Avant : </span>{before || "—"}</span>
+                <span aria-hidden="true">→</span>
+                <span className={after === "Effacer" || after === "Aucun responsable" ? "font-semibold text-amber-800 dark:text-amber-300" : "font-semibold text-primary-800 dark:text-primary-200"}><span className="sr-only">Après : </span>{after}</span>
+              </span>),
             })) },
             { title: "Nouvelles cartes", initiallySelected: false, rows: pendingUpdate.plan.arrivals.map((row) => ({ id: row.id, label: row.label, detail: row.manager ? `Responsable · ${row.manager.label}` : undefined })) },
           ]}

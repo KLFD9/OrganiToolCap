@@ -192,6 +192,7 @@ interface OrgChartState {
 
   // -- sélection --
   selectNode: (id: string | null) => void;
+  selectBranch: (rootId: string) => void;
   selectNodes: (ids: string[]) => void;
   /** Sélectionne une page (frame) pour afficher ses propriétés dans l'inspecteur ; désélectionne les cartes. */
   selectFrame: (id: string | null) => void;
@@ -978,6 +979,20 @@ export const useOrgChartStore = create<OrgChartState>((set, get) => ({
   // nœuds (ex. maj des pages), pas seulement au clic utilisateur — ne pas
   // effacer une sélection de page sur une émission vide non déclenchée par
   // un clic (cf. onPaneClick, qui gère explicitement la désélection totale).
+  selectBranch: (rootId) => set(s => {
+    if (!s.nodes.some(n => n.id === rootId)) return s;
+    const ids = computeDescendants(s.edges, rootId);
+    ids.add(rootId);
+    const expanded = revealNodeInCollapsedBranches(s.collapsedNodeIds, s.edges, rootId);
+    return {
+      selectedFrameId: null,
+      selectedNodeIds: s.nodes.filter(n => ids.has(n.id)).map(n => n.id),
+      collapsedNodeIds: expanded.filter(id => !ids.has(id)),
+      teamViewRootId: s.teamViewRootId && rootId !== s.teamViewRootId && !computeDescendants(s.edges, s.teamViewRootId).has(rootId)
+        ? null : s.teamViewRootId,
+    };
+  }),
+
   selectNodes: (ids) =>
     set((s) => {
       const selectedFrameId = ids.length > 0 ? null : s.selectedFrameId;

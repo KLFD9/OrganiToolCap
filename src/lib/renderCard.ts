@@ -22,7 +22,7 @@ function loadMark(src: string) {
 
 type Matrix = { size: number; getModule(x: number, y: number): boolean };
 
-export async function renderCard(person: Contact, qr: Matrix, batch: boolean) {
+export async function renderCard(person: Contact, qr: Matrix, batch: boolean, linked = false) {
   const brand = capBrand(person.entity);
   const [mark, signature] = await Promise.all([
     loadMark(brand.logo === "engine" ? marks.engine : marks.cap),
@@ -102,7 +102,7 @@ export async function renderCard(person: Contact, qr: Matrix, batch: boolean) {
   ctx.restore();
   ctx.textAlign = "center";
   block(210, 1492, 660, 82, ink, 41);
-  label("Scannez pour ajouter le contact", 540, 1547, 37, "#ffffff");
+  label(linked ? "Scannez pour ouvrir la fiche" : "Scannez pour ajouter le contact", 540, 1547, 37, "#ffffff");
   const both = person.phone && person.email;
   label(person.phone, 540, both ? 1726 : 1760, 64, "#ffffff", true);
   label(person.email, 540, both ? 1810 : 1760, 46, "#e1e4f3");

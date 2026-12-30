@@ -58,3 +58,8 @@ export function searchChart(query: string, entries: SearchEntry[]): ChartSearchR
   }
   return groups.flat();
 }
+
+export function matchesCommand(label: string, query: string) {
+  const text = normalize(label);
+  return normalize(query).trim().split(/\s+/).every(word => text.includes(word));
+}

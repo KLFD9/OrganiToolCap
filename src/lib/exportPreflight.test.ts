@@ -163,3 +163,11 @@ describe("analyzeExportPreflight", () => {
     );
   });
 });
+
+it("signale uniquement les valeurs provisoires visibles à l’export", () => {
+  const nodes = [node("a", 0, 0, "Nouveau membre"), { ...node("b", 400, 0), data: { name: "Marie", role: "Poste" } }];
+  for (const showRoles of [true, false]) {
+    const result = analyzeExportPreflight({ nodes, edges: [], frames: [], theme: { display: { showRoles } } });
+    expect(result.issues.find(i => i.code === "placeholder")?.nodeIds).toEqual(showRoles ? ["a", "b"] : ["a"]);
+  }
+});

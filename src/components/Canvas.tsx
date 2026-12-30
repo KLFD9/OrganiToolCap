@@ -1525,6 +1525,10 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         });
       }
       if (childCount > 0) {
+        items.push({ label: "Sélectionner toute la branche", onClick: () => {
+          useOrgChartStore.getState().selectBranch(nodeId);
+          document.querySelector<HTMLElement>("[data-editor-canvas]")?.focus({ preventScroll: true });
+        } });
         if (nodeId !== teamViewRootId) items.push({ label: "Voir cette équipe", onClick: focusTeam });
         if (nodeId !== teamViewRootId) items.push({
           label: isCollapsed ? "Déplier la branche" : "Replier la branche",

@@ -50,6 +50,9 @@ describe("Diffusion des contacts", () => {
       expect(eci).toHaveBeenCalledWith(26);
       await cardImage(person, true);
       expect(eci).toHaveBeenCalledTimes(1);
+      await cardImage(person, false, false, "https://exemple.fr/contact");
+      expect(render).toHaveBeenLastCalledWith(person, expect.anything(), false, true);
+      expect(eci).toHaveBeenCalledTimes(1);
     } finally {
       eci.mockRestore();
       render.mockRestore();
@@ -68,4 +71,19 @@ describe("Diffusion des contacts", () => {
     expect(result.getTitle()).toBe("Annuaire téléphonique");
     expect(result.getSubject()).toBe("Société Horizon");
   });
+});
+
+it("encode uniquement le lien de la fiche et refuse les liens invalides sans repli sur le contact", () => {
+  expect(qrPayload(person, true, " https://exemple.fr/élise ")).toBe("https://exemple.fr/%C3%A9lise");
+  for (const url of ["", "http://exemple.fr", "https://a:b@exemple.fr", "https://exemple.fr/a b", "https://exemple.fr/" + "a".repeat(1000)]) {
+    expect(() => qrPayload(person, false, url)).toThrow();
+  }
+  expect(qrPayload(person)).toContain("BEGIN:VCARD");
+});
+
+it("distingue le guide du kit lié de la carte autonome", async () => {
+  const kit = await contactKit("fiche", vCard(person), "data:image/png;base64,QUJD", true);
+  const zip = await JSZip.loadAsync(await kit.arrayBuffer());
+  expect(await zip.file("Mode-emploi.txt")!.async("string")).toContain("connexion");
+  expect(await zip.file("fiche.vcf")!.async("string")).toBe(vCard(person));
 });
