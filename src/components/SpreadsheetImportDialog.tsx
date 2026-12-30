@@ -17,6 +17,7 @@ const FIELDS: Array<{ key: PeopleColumnKey; label: string; required?: boolean }>
   { key: "givenName", label: "Prénom(s)" },
   { key: "familyName", label: "Nom de famille" },
   { key: "role", label: "Poste" },
+  { key: "entity", label: "Entité" },
   { key: "department", label: "Pôle / service" },
   { key: "email", label: "E-mail" },
   { key: "phone", label: "Téléphone" },

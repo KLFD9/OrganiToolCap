@@ -41,6 +41,7 @@ import { SpreadsheetImportDialog } from "./SpreadsheetImportDialog";
 import { OrgChartDiffDialog } from "./OrgChartDiffDialog";
 import { resolveDisplay, type OrgChartFile } from "../types/orgchart";
 import { useCollaboration } from "../collaboration/CollaborationContext";
+import { clearDraft } from "../lib/db";
 import { ChartSearch } from "./ChartSearch";
 import type { ChartSearchResult } from "../lib/chartSearch";
 import { frameRectPx } from "../lib/frames";
@@ -114,8 +115,6 @@ export function Toolbar({
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [pendingCsv, setPendingCsv] = useState<{ fileName: string; result: CsvImportResult } | null>(null);
   const [pendingWorkbook, setPendingWorkbook] = useState<{ fileName: string; sheets: WorkbookSheet[]; snapshot?: ReturnType<typeof useOrgChartStore.getState> } | null>(null);
   const [diffResult, setDiffResult] = useState<{ referenceName: string; diff: OrgChartDiff } | null>(null);
@@ -144,16 +143,6 @@ export function Toolbar({
       document.removeEventListener("keydown", closeOnEscape);
     };
   }, []);
-
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    return nodes
-      .filter((n) =>
-        [n.data.name, n.data.role, n.data.department].some((field) => field?.toLowerCase().includes(q))
-      )
-      .slice(0, 8);
-  }, [nodes, searchQuery]);
 
   const handleSave = async (saveAs = false) => {
     // Le ref protège aussi deux Ctrl+S déclenchés avant le prochain rendu React.
@@ -523,12 +512,12 @@ export function Toolbar({
       <input ref={compareInputRef} type="file" accept=".json,.orgchart.json,application/json" className="hidden" onChange={handleCompareFile} />
 
       <div className="mx-auto flex shrink-0 rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-900" role="group" aria-label="Changer de vue">
-        <button title="Organigramme" onClick={() => directoryOpen && onToggleDirectory()} aria-pressed={!directoryOpen} className={`flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold transition-colors lg:px-3 ${!directoryOpen ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"}`}><Frame className="h-3.5 w-3.5" /><span className="hidden md:inline">Organigramme</span></button>
-        <button title="Annuaire" onClick={() => !directoryOpen && onToggleDirectory()} aria-pressed={directoryOpen} className={`flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold transition-colors lg:px-3 ${directoryOpen ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"}`}><Users className="h-3.5 w-3.5" /><span className="hidden md:inline">Annuaire</span></button>
+        <button aria-label="Organigramme" title="Organigramme" onClick={() => directoryOpen && onToggleDirectory()} aria-pressed={!directoryOpen} className={`flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold transition-colors lg:px-3 ${!directoryOpen ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"}`}><Frame className="h-3.5 w-3.5" /><span className="hidden md:inline">Organigramme</span></button>
+        <button aria-label="Annuaire" title="Annuaire" onClick={() => !directoryOpen && onToggleDirectory()} aria-pressed={directoryOpen} className={`flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold transition-colors lg:px-3 ${directoryOpen ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white" : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"}`}><Users className="h-3.5 w-3.5" /><span className="hidden md:inline">Annuaire</span></button>
       </div>
 
       <div className="ml-auto flex items-center gap-1">
-        <ChartSearch onSelect={handleSearchSelect} />
+        {!directoryOpen && <ChartSearch onSelect={handleSearchSelect} />}
         <button aria-label="Annuler" title="Annuler (Ctrl+Z)" onClick={undo} disabled={!canUndo} className={`${iconButton} hidden lg:flex`}><Undo2 className="h-4 w-4" /></button>
         <button aria-label="Rétablir" title="Rétablir (Ctrl+Maj+Z)" onClick={redo} disabled={!canRedo} className={`${iconButton} hidden lg:flex`}><Redo2 className="h-4 w-4" /></button>
         <button aria-label="Changer de thème" title="Mode clair / sombre" onClick={onToggleTheme} className={`${iconButton} hidden sm:flex`}>{themeMode === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
@@ -588,7 +577,7 @@ export function Toolbar({
           )}
         </button>
         <button data-action="save" aria-label={saving ? "Enregistrement en cours" : "Enregistrer"} aria-busy={saving} disabled={saving} onClick={() => void handleSave()} className={`flex h-9 items-center gap-2 rounded-lg px-3 text-xs font-semibold transition-colors disabled:cursor-wait disabled:opacity-60 ${isDirty ? "bg-primary-700 text-white hover:bg-primary-600 dark:bg-primary-600 dark:hover:bg-primary-500" : themeMode === "dark" ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}><Save className="h-3.5 w-3.5" /><span className="hidden sm:inline">{saving ? "Enregistrement…" : "Enregistrer"}</span></button>
-        <button data-action="export" aria-label="Exporter" onClick={onExportClick} className="flex h-9 items-center gap-2 rounded-lg bg-primary-800 px-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-primary-700 sm:px-3"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Exporter</span></button>
+        {!directoryOpen && <button data-action="export" aria-label="Exporter l’organigramme" title="Exporter l’organigramme" onClick={onExportClick} className="flex h-9 items-center gap-2 rounded-lg bg-primary-800 px-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-primary-700 sm:px-3"><Download className="h-3.5 w-3.5" /><span className="hidden sm:inline">Exporter</span></button>}
       </div>
 
       {(error || notice) && <div role="status" className={`absolute left-1/2 top-[calc(100%+8px)] z-50 -translate-x-1/2 rounded-lg border px-4 py-2 text-xs shadow-lg ${error ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300" : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"}`}>{error ?? notice}</div>}

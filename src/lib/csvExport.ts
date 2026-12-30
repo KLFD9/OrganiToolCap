@@ -26,7 +26,9 @@ export function buildPeopleCsv(nodes: OrgNode[], edges: OrgEdge[], includeIds = 
   const parentOf = new Map(edges.filter(isHierarchyEdge).map((e) => [e.target, e.source]));
 
   const labels = includeIds ? [...new Set(nodes.flatMap((node) => node.data.qualifications?.map((item) => item.label) ?? []))] : [];
-  const lines = [(includeIds ? [...CSV_HEADER, "Identifiant", "Identifiant responsable", "Prénom", "Nom de famille", ...labels.map((label) => `Habilitation : ${label}`)] : CSV_HEADER).join(DELIMITER)];
+  const withEntity = includeIds || nodes.some(node => node.data.entity?.trim());
+  const header = withEntity ? [...CSV_HEADER, "Entité"] : CSV_HEADER;
+  const lines = [(includeIds ? [...header, "Identifiant", "Identifiant responsable", "Prénom", "Nom de famille", ...labels.map((label) => `Habilitation : ${label}`)] : header).join(DELIMITER)];
   for (const node of nodes) {
     const parent = parentOf.has(node.id) ? byId.get(parentOf.get(node.id)!) : undefined;
     // Le responsable est identifié par son nom, comme à l'import ; l'e-mail
@@ -41,6 +43,7 @@ export function buildPeopleCsv(nodes: OrgNode[], edges: OrgEdge[], includeIds = 
         node.data.email ?? "",
         node.data.phone ?? "",
         manager,
+        ...(withEntity ? [node.data.entity ?? ""] : []),
         ...(includeIds ? [node.id, parent?.id ?? "", node.data.givenName ?? "", node.data.familyName ?? "", ...labels.map((label) => qualifications.get(label) ?? "")] : []),
       ]
         .map(escapeCsvCell)

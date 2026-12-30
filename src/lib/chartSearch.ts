@@ -35,12 +35,12 @@ export function buildChartSearchIndex(nodes: OrgNode[], frames: OrgFrame[]): Sea
   if (!frames.length) pageEntries.push(entry({ kind: "page", id: null, label: "Page 1", context: "Page" }, ["Page 1"]));
 
   return [...pageEntries, ...nodes.map((node) => {
-    const { name, role, department } = node.data;
+    const { name, role, department, entity } = node.data;
     const page = pageById.get(frameOf.get(node.id) ?? "")?.name ?? (frames.length ? "Hors page" : "Page 1");
     return entry({
       kind: "member", id: node.id, label: name || "Sans nom",
-      context: [role, department, page].filter(Boolean).join(" · "),
-    }, [name || "Sans nom", role, department]);
+      context: [role, entity, department, page].filter(Boolean).join(" · "),
+    }, [name || "Sans nom", role, department, entity]);
   })];
 }
 

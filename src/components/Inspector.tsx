@@ -849,6 +849,22 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             className={inputClass}
           />
         </label>
+        <label className="flex flex-col gap-1.5">
+          <span className={fieldLabel}>
+            Entité
+          </span>
+          <input
+            type="text" list="cap-entities"
+            value={selected.data.entity ?? ""}
+            onFocus={() => updateEditingNode(selected.id)}
+            onBlur={() => updateEditingNode(null)}
+            onChange={(e) => updateNodeData(selected.id, { entity: e.target.value })}
+            className={inputClass}
+          />
+        </label>
+        <datalist id="cap-entities">
+          {["CAP Generator", "CAP Engine Power", "CAP Marine Power", "CAP Rental", "CAP Tableau Distribution (TND)"].map(name => <option key={name} value={name} />)}
+        </datalist>
       </div>
       <button type="button" onClick={() => addNode(selected.id)} className={`${actionClass} border-primary-300 text-primary-700 dark:border-primary-700 dark:text-primary-200`}>
         <UserPlus aria-hidden="true" className="size-4" /> Ajouter un subordonné

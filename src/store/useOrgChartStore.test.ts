@@ -77,12 +77,13 @@ describe("useOrgChartStore", () => {
 
   it("préserve les modifications réalisées pendant un enregistrement", () => {
     const snapshot = useOrgChartStore.getState();
+    const saved = snapshot.captureSaveSnapshot();
     snapshot.setTitle("Titre modifié pendant l’enregistrement");
-    snapshot.markSaved(undefined, snapshot);
+    snapshot.markSaved(undefined, saved);
     expect(useOrgChartStore.getState().isDirty).toBe(true);
 
     const current = useOrgChartStore.getState();
-    current.markSaved(undefined, current);
+    current.markSaved(undefined, current.captureSaveSnapshot());
     expect(useOrgChartStore.getState().isDirty).toBe(false);
   });
 

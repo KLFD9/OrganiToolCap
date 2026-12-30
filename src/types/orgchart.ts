@@ -54,6 +54,7 @@ export const OrgNodeDataSchema = z.object({
   givenName: z.string().optional(),
   familyName: z.string().optional(),
   role: z.string().optional(),
+  entity: z.string().optional(),
   department: z.string().optional(),
   email: z.string().optional(),
   phone: z.string().optional(),

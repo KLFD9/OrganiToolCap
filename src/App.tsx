@@ -443,8 +443,6 @@ function App() {
             {!presentationMode && (
               <button
                 ref={inspectorToggleRef}
-                aria-expanded={inspectorOpen}
-                aria-controls="editor-inspector"
                 onClick={() => setInspectorOpen((open) => !open)}
                 id="properties-toggle"
                 aria-expanded={inspectorOpen}
@@ -490,7 +488,7 @@ function App() {
           {/* Inspector Panel */}
           {!presentationMode && (
             <aside
-              id="editor-inspector"
+              id="properties-panel"
               aria-label="Propriétés de l’organigramme"
               inert={!inspectorOpen}
               aria-hidden={!inspectorOpen}

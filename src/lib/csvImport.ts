@@ -34,7 +34,7 @@ export interface CsvImportResult {
   qualificationLabels?: string[];
 }
 
-export type PeopleColumnKey = "givenName" | "familyName" | "name" | "role" | "department" | "email" | "phone" | "manager" | "id" | "managerId";
+export type PeopleColumnKey = "givenName" | "familyName" | "name" | "role" | "entity" | "department" | "email" | "phone" | "manager" | "id" | "managerId";
 export type PeopleColumnMapping = Partial<Record<PeopleColumnKey, number>>;
 
 /** Normalise pour comparaison : minuscules, accents retirés, espaces réduits. */
@@ -54,6 +54,7 @@ const COLUMN_ALIASES: Record<PeopleColumnKey, string[]> = {
   familyName: ["nom de famille", "surname", "last name", "family name"],
   name: ["nom", "name", "nom complet", "prenom nom", "collaborateur", "personne"],
   role: ["poste", "role", "fonction", "title", "intitule", "intitule de poste"],
+  entity: ["entite", "societe", "entreprise", "filiale", "entity", "company"],
   department: ["pole", "departement", "department", "service", "equipe", "direction", "bu"],
   email: ["email", "e-mail", "mail", "courriel", "adresse e-mail", "adresse email"],
   phone: ["telephone", "tel", "phone", "numero", "gsm", "mobile", "portable", "numero de telephone"],
@@ -210,6 +211,7 @@ export function importPeopleRows(
         ...(givenName ? { givenName } : {}),
         ...(familyName ? { familyName } : {}),
         role: cellAt(row, columns.role),
+        ...(columns.entity !== undefined ? { entity: cellAt(row, columns.entity) } : {}),
         department: cellAt(row, columns.department),
         email,
         phone: cellAt(row, columns.phone),

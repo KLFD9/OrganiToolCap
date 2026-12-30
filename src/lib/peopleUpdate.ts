@@ -28,6 +28,7 @@ const fields = [
   ["givenName", "Prénom"],
   ["familyName", "Nom de famille"],
   ["role", "Poste"],
+  ["entity", "Entité"],
   ["department", "Pôle"],
   ["email", "E-mail"],
   ["phone", "Téléphone"],
