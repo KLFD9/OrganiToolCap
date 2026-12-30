@@ -448,6 +448,7 @@ export async function buildFramesPdfVector(
     onProgress?.(i + 1, pages.length);
     const page = pages[i];
     if (i > 0) pdf.addPage(page.frame.page.format, page.frame.page.orientation);
+    if (pages.length > 1) pdf.outline.add(null, page.frame.name || `Page ${i + 1}`, { pageNumber: i + 1 });
     const options: PdfExportOptions = {
       format: page.frame.page.format,
       orientation: page.frame.page.orientation,

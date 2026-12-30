@@ -16,7 +16,9 @@ export function ChartSearch({ onSelect }: { onSelect: (result: ChartSearchResult
   const [activeKey, setActiveKey] = useState<string>();
   const hasQuery = Boolean(query.trim());
   const index = useMemo(() => hasQuery ? buildChartSearchIndex(nodes, frames) : [], [hasQuery, nodes, frames]);
-  const results = useMemo(() => searchChart(query, index), [query, index]);
+  const results = useMemo<ChartSearchResult[]>(() => hasQuery ? searchChart(query, index) :
+    frames.map((frame, i) => ({ kind: "page", id: frame.id, label: frame.name || `Page ${i + 1}`, context: `Page ${i + 1}` })),
+  [frames, hasQuery, query, index]);
   const matchedIndex = results.findIndex((result) => resultKey(result) === activeKey);
   const activeIndex = matchedIndex >= 0 ? matchedIndex : 0;
 
@@ -78,7 +80,7 @@ export function ChartSearch({ onSelect }: { onSelect: (result: ChartSearchResult
             aria-activedescendant={results.length ? `${listId}-${activeIndex}` : undefined}
             autoComplete="off"
             value={query}
-            placeholder="Membre, poste, pôle ou page…"
+            placeholder="Nom, téléphone, e-mail, entité ou page…"
             className="h-10 min-w-0 flex-1 rounded-md px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
             onChange={(event) => { setQuery(event.target.value); setActiveKey(undefined); }}
             onKeyDown={(event) => {

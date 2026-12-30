@@ -30,6 +30,14 @@ describe("searchChart", () => {
     expect(searchChart("page 1", buildChartSearchIndex(members, []))).toEqual([{ kind: "page", id: null, label: "Page 1", context: "Page" }]);
     expect(searchChart("  ", buildChartSearchIndex(members, []))).toEqual([]);
   });
+  it("retrouve les coordonnées sans les afficher dans les suggestions", () => {
+    const data = { name: "Claire", phone: "01 23 45 67 89", entity: "CAP Generator", email: "claire@example.test" };
+    const index = buildChartSearchIndex([{ ...members[0], data }], pages);
+    for (const query of ["012345", "generateur claire", "claire@example.test"]) {
+      expect(searchChart(query, index)[0].context).toBe("CAP Générateur · Équipe commerciale");
+    }
+  });
+
   it("place un nom exact avant un résultat trouvé dans le poste", () => {
     const contextual = { ...members[0], data: { name: "Camille", role: "Maëlle Martin" } };
     const index = buildChartSearchIndex([contextual, members[1]], pages);

@@ -32,6 +32,8 @@ function App() {
   const [compactWorkspace, setCompactWorkspace] = useState(() => typeof window !== "undefined" && window.innerWidth < 1280);
   const [showGroups, setShowGroups] = useState(false);
   const [presentationMode, setPresentationMode] = useState(false);
+  const session = useOrgChartStore(s => s.documentSession);
+  const [lastImport, setLastImport] = useState<{ session: number; ids: Set<string> }>();
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [spreadsheetMode, setSpreadsheetMode] = useState<SpreadsheetMode | null>(null);
 
@@ -150,6 +152,17 @@ function App() {
       // modifier le document derrière un dialogue, même avant son focus.
       if (exportOpen || templatePickerOpen || document.querySelector('[aria-modal="true"]')) return;
 
+      if (e.key === "Escape") {
+        if (e.repeat) return;
+        const menu = document.querySelector<HTMLDetailsElement>("[data-editor-toolbar] details[open]");
+        if (menu) {
+          e.preventDefault();
+          menu.open = false;
+          menu.querySelector("summary")?.focus();
+          return;
+        }
+      }
+
       if (e.key === "Escape" && presentationMode) {
         e.preventDefault();
         setPresentationMode(false);
@@ -188,6 +201,15 @@ function App() {
       if (!isEditable && mod && e.key.toLowerCase() === "y") {
         e.preventDefault();
         redo();
+        return;
+      }
+
+      if (e.key === "F2" && !isEditable && focusInCanvas && !mod && !e.altKey && selectedNodeIds.length === 1) {
+        const edit = document.querySelector<HTMLButtonElement>('[data-edit-card="' + CSS.escape(selectedNodeIds[0]) + '"]');
+        if (edit) {
+          e.preventDefault();
+          edit.click();
+        }
         return;
       }
 
@@ -301,6 +323,7 @@ function App() {
               setPresentationMode(true);
             }}
             directoryOpen={directoryOpen}
+            onCardsChanged={ids => setLastImport({ session, ids })}
             onToggleDirectory={() => setDirectoryOpen((v) => !v)}
             spreadsheetMode={spreadsheetMode}
             onSpreadsheetModeChange={setSpreadsheetMode}
@@ -336,7 +359,7 @@ function App() {
         )}
 
         {/* Main Editor Zone */}
-        <div className="flex min-h-0 flex-1 relative">
+        <div data-presentation={presentationMode || undefined} className="relative isolate flex min-h-0 flex-1">
           {/* Left Sidebar (PageRail) */}
           {!presentationMode && !directoryOpen && (
             <aside
@@ -395,7 +418,7 @@ function App() {
 
             {/* Vue annuaire : surcouche du canvas (le canvas reste monté) */}
             {directoryOpen && !presentationMode && (
-              <Directory themeMode={themeMode} onClose={() => setDirectoryOpen(false)} onSpreadsheetClick={() => setSpreadsheetMode(nodes.length ? "update" : "create")} />
+              <Directory changedIds={lastImport?.session === session ? lastImport.ids : undefined} themeMode={themeMode} onClose={() => setDirectoryOpen(false)} onSpreadsheetClick={() => setSpreadsheetMode(nodes.length ? "update" : "create")} />
             )}
 
             {/* Pages Toggle Button (when PageRail is closed) */}

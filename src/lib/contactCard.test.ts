@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
-import { cardFilename, contactKit, matchesPhone, vCard, cardImage } from "./contactCard";
+import { qrPayload, cardFilename, contactKit, matchesPhone, vCard, cardImage } from "./contactCard";
 import { directoryPdf } from "./directoryPdf";
 import { PDFDocument } from "pdf-lib";
 
@@ -31,6 +31,29 @@ describe("Diffusion des contacts", () => {
     expect(Object.keys(zip.files)).toHaveLength(3);
     expect(await zip.file(filename + ".vcf")!.async("string")).toBe(data);
     expect(await zip.file(filename + ".png")!.async("string")).toBe("ABC");
+  });
+
+  it("préserve les accents par défaut et fournit un QR latin de secours", () => {
+    const row = { ...person, name: "Chloé D’Œuilly", entity: "CAP Générateur", role: "Études" };
+    expect(qrPayload(row)).toBe(vCard(row));
+    expect(qrPayload(row, true)).toContain("FN:Chloe D'OEuilly");
+    expect(qrPayload(row, true)).toContain("ORG:CAP Generateur");
+    expect(vCard(row)).toContain("FN:Chloé D’Œuilly");
+  });
+
+  it("signale explicitement UTF-8 aux scanners et omet ECI pour le QR ASCII", async () => {
+    const { default: { QrSegment } } = await import("nayuki-qr-code-generator");
+    const eci = vi.spyOn(QrSegment, "makeEci");
+    const render = vi.spyOn(await import("./renderCard"), "renderCard").mockResolvedValue("image");
+    try {
+      await cardImage(person);
+      expect(eci).toHaveBeenCalledWith(26);
+      await cardImage(person, true);
+      expect(eci).toHaveBeenCalledTimes(1);
+    } finally {
+      eci.mockRestore();
+      render.mockRestore();
+    }
   });
 
   it("limite la densité du QR sans bloquer la vCard", async () => {

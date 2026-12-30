@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "r
 import {
   ReactFlow,
   Background,
-  Controls,
+  useViewport,
   MiniMap,
   ViewportPortal,
   useNodesState,
@@ -18,7 +18,7 @@ import {
   type Edge,
   type Viewport,
 } from "@xyflow/react";
-import { Eye, EyeOff } from "lucide-react";
+import { Map as MapIcon, Maximize, Minus, Plus } from "lucide-react";
 import { useOrgChartStore } from "../store/useOrgChartStore";
 import { isCanvasShortcutTarget } from "../lib/keyboardShortcuts";
 import { computeInheritedAccentColors, computeLevels, computeNodeHeight, computeNodeWidth } from "../lib/nodeStyle";
@@ -103,6 +103,22 @@ const FORMAT_LABEL = { a4: "A4", a3: "A3", a2: "A2" } as const;
 const ORIENTATION_LABEL = { landscape: "paysage", portrait: "portrait" } as const;
 /** Marge intérieure de la capture autour du contenu (captureFlow). */
 const CAPTURE_MARGIN = 1.12;
+function CanvasNavigation({ showMap, toggleMap }: { showMap: boolean; toggleMap: () => void }) {
+  const { zoom } = useViewport();
+  const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
+  const button = "grid size-9 place-items-center rounded-lg hover:bg-zinc-500/10 disabled:opacity-35";
+  return (
+    <Panel position="bottom-left" className="flex items-center rounded-xl border border-zinc-500/20 bg-white p-1 text-zinc-700 shadow-sm dark:bg-zinc-900 dark:text-zinc-100">
+      <button className={button} aria-label="Dézoomer" title="Dézoomer" disabled={zoom <= 0.1} onClick={() => zoomOut({ duration: motionMs(180) })}><Minus size={16} /></button>
+      <button className="h-9 w-14 rounded-lg text-xs font-semibold tabular-nums hover:bg-zinc-500/10" aria-label={`Zoom à ${Math.round(zoom * 100)} %, revenir à 100 %`} title="Revenir à 100 %" onClick={() => zoomTo(1, { duration: motionMs(200) })}>{Math.round(zoom * 100)} %</button>
+      <button className={button} aria-label="Zoomer" title="Zoomer" disabled={zoom >= 2} onClick={() => zoomIn({ duration: motionMs(180) })}><Plus size={16} /></button>
+      <span className="mx-1 h-5 w-px bg-zinc-500/25" />
+      <button className={button} aria-label="Voir tout l’organigramme" title="Voir tout l’organigramme" onClick={() => fitView({ padding: 0.15, duration: motionMs(260) })}><Maximize size={16} /></button>
+      <button className={button + " aria-pressed:bg-primary-100 aria-pressed:text-primary-800"} aria-pressed={showMap} aria-label="Mini-carte" title={showMap ? "Masquer la mini-carte" : "Afficher la mini-carte"} onClick={toggleMap}><MapIcon size={16} /></button>
+    </Panel>
+  );
+}
+
 const motionMs = (ms: number) =>
   typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
     ? 0
@@ -291,17 +307,18 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
   // reconstruites créent un écho retardé → boucle infinie StoreUpdater ↔
   // setRfEdges (« Maximum update depth exceeded » au lasso englobant des liens).
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const [showMiniMap, setShowMiniMap] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("organi_show_minimap");
-      return saved !== null ? saved === "true" : true;
-    }
-    return true;
+  const [mapPreference, setMapPreference] = useState<boolean | null>(() => {
+    try {
+      const value = localStorage.getItem("organi_show_minimap");
+      return value === null ? null : value === "true";
+    } catch { return null; }
   });
-
-  useEffect(() => {
-    localStorage.setItem("organi_show_minimap", String(showMiniMap));
-  }, [showMiniMap]);
+  const showMiniMap = mapPreference ?? storeNodes.length > 12;
+  const toggleMap = () => {
+    setMapPreference(!showMiniMap);
+    try { localStorage.setItem("organi_show_minimap", String(!showMiniMap)); }
+    catch { /* La préférence reste disponible dans cette session. */ }
+  };
 
   const levels = useMemo(() => computeLevels(storeNodes, storeEdges), [storeNodes, storeEdges]);
   const inheritedAccentColors = useMemo(
@@ -1491,7 +1508,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       const childCount = childrenMap.get(nodeId)?.length ?? 0;
       const isCollapsed = collapsedNodeIds.includes(nodeId);
       const teamCount = descendantCounts.get(nodeId) ?? 0;
-      const parentEdge = storeEdges.find((e) => e.kind !== "dotted" && e.target === nodeId);
+      const parentEdge = storeEdges.find((e) => isHierarchyEdge(e) && e.target === nodeId);
       const items: ContextMenuItem[] = [
         { label: "Modifier la fiche", onClick: () => onEditSelection?.("role") },
         { label: "Ajouter un subordonné", hint: "Tab", onClick: () => { addNode(nodeId); onEditSelection?.("name"); } },
@@ -1692,6 +1709,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         fitView
+        minZoom={0.1}
+        maxZoom={2}
         proOptions={{ hideAttribution: true }}
         selectionOnDrag={!isCoarsePointer}
         selectionMode={SelectionMode.Partial}
@@ -1808,37 +1827,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
             </div>
           </Panel>
         )}
-        <Controls showInteractive={false} />
-        <MiniMap
-          pannable
-          zoomable
-          maskColor={maskColor}
-          style={{
-            transform: showMiniMap ? "translate(0, 0) scale(1)" : "translate(10px, 10px) scale(0.9)",
-            opacity: showMiniMap ? 1 : 0,
-            pointerEvents: showMiniMap ? "auto" : "none",
-          }}
-        />
-
-        <Panel
-          position="bottom-right"
-          className="pointer-events-auto"
-        >
-          <button
-            onClick={() => setShowMiniMap(!showMiniMap)}
-            className={`flex h-8 w-8 items-center justify-center rounded-lg shadow-sm border transition-all duration-300 cursor-pointer ${
-              themeMode === "dark"
-                ? "bg-zinc-900 border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-                : "bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
-            }`}
-            style={{
-              transform: showMiniMap ? "translateY(-155px)" : "translateY(0px)",
-            }}
-            title={showMiniMap ? "Masquer la mini-carte" : "Afficher la mini-carte"}
-          >
-            {showMiniMap ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
-        </Panel>
+        <CanvasNavigation showMap={showMiniMap} toggleMap={toggleMap} />
+        {showMiniMap && <MiniMap ariaLabel="Mini-carte" pannable zoomable maskColor={maskColor} className="max-sm:!bottom-14" />}
 
         {/* Guides magnétiques : traits violets pendant l'aimantation */}
         {guides && (guides.v !== undefined || guides.h !== undefined) && (

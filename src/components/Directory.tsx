@@ -1,3 +1,5 @@
+import { localImageSource } from "../lib/localImage";
+import { entityLabel, capBrand } from "../lib/capBrand";
 import { DirectoryExport } from "./DirectoryExport";
 import { reviewContacts } from "../lib/directoryEditions";
 import { computeFrameMembership } from "../lib/frames";
@@ -39,6 +41,7 @@ import {
 type SortKey = "name" | "role" | "entity" | "department" | "email" | "phone" | "manager" | "team";
 
 interface DirectoryRow {
+  portrait?: string;
   id: string;
   name: string;
   role: string;
@@ -55,6 +58,7 @@ interface DirectoryRow {
 }
 
 interface DirectoryProps {
+  changedIds?: Set<string>;
   themeMode: "light" | "dark";
   /** Retour à l'organigramme. */
   onClose: () => void;
@@ -168,7 +172,17 @@ function EditableCell({
   );
 }
 
-export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryProps) {
+function PortraitPreview({ file }: { file: File }) {
+  const photo = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    if (photo.current) photo.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <img ref={photo} alt="" loading="lazy" className="size-10 shrink-0 rounded-full bg-zinc-500/10 object-cover" />;
+}
+
+export function Directory({ changedIds, themeMode, onClose, onSpreadsheetClick }: DirectoryProps) {
   const searchInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
@@ -209,6 +223,7 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
   const title = useOrgChartStore(s => s.meta.title);
   const [entity, setEntity] = useState("");
   const [page, setPage] = useState("");
+  const [changesOnly, setChangesOnly] = useState(false);
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [edition, setEdition] = useState<{ rows: DirectoryRow[]; title: string } | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("name");
@@ -232,7 +247,8 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
         id: n.id,
         name: n.data.name || "",
         role: n.data.role ?? "",
-        entity: n.data.entity?.trim() ?? "",
+        portrait: localImageSource(n.data.avatarUrl),
+        entity: entityLabel(n.data.entity),
         department: n.data.department ?? "",
         email: n.data.email ?? "",
         phone: n.data.phone ?? "",
@@ -253,10 +269,11 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
     (!entity || (entity === "-" ? !r.entity : r.entity === entity.slice(1))) &&
     (!page || (page === "-" ? membership.orphanIds.has(r.id) : membership.frameOf.get(r.id) === page.slice(1)))
   ), [rows, entity, membership, page]);
-  const resetFilters = () => { setEntity(""); setPage(""); setFilter(""); setIssuesOnly(false); };
+  const resetFilters = () => { setEntity(""); setPage(""); setFilter(""); setIssuesOnly(false); setChangesOnly(false); };
   const visibleRows = useMemo(() => {
     const q = normalize(filter.trim());
-    const source = issuesOnly ? scoped.filter(r => review.get(r)?.length) : scoped;
+    const source = scoped.filter(r => (!issuesOnly || review.get(r)?.length) &&
+      (!changesOnly || changedIds?.has(r.id)));
     const filtered = q
       ? source.filter((r) =>
           matchesPhone(r.phone, q) || q.split(/\s+/).every((term) => [r.name, r.role, r.entity, r.department, r.email, r.phone, r.manager, r.qualifications].some((field) => normalize(field).includes(term)))
@@ -267,7 +284,7 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
       if (sortKey === "team") return (a.total - b.total) * sortDir;
       return a[sortKey].localeCompare(b[sortKey], "fr", { sensitivity: "base" }) * sortDir;
     });
-  }, [scoped, review, issuesOnly, filter, sortKey, sortDir]);
+  }, [scoped, review, issuesOnly, changesOnly, changedIds, filter, sortKey, sortDir]);
   const card = rows.find(row => row.id === cardId);
   function exportDirectory() {
     const frame = frames.find(f => ":" + f.id === page);
@@ -316,7 +333,12 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
         <ChangeReviewDialog title="Vérifier les portraits" applyLabel="Importer les portraits" groups={[{
           title: "Associations proposées",
           initiallySelected: false,
-          rows: portraitReview.result.matches.map(({ node, file }) => ({ id: node.id, label: node.data.name, detail: `${file.name}${node.data.avatarUrl ? " · remplace le portrait actuel" : ""}` })),
+          rows: portraitReview.result.matches.map(({ node, file }) => ({ id: node.id, label: node.data.name, detail: (
+              <span className="flex items-center gap-2">
+                <PortraitPreview file={file} />
+                <span>{file.name}{node.data.avatarUrl && <strong className="block text-amber-700 dark:text-amber-300">Remplace le portrait actuel</strong>}</span>
+              </span>
+            ) })),
         }]} onCancel={() => setPortraitReview(null)} onApply={async (ids) => {
           const { snapshot, result } = portraitReview;
           const photos = new Map<string, string>();
@@ -339,7 +361,7 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
             : "Le document a changé. Sélectionnez à nouveau les portraits.");
           setPortraitReview(null);
         }}>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">Sélectionnez les portraits à importer. Les fichiers sont associés par e-mail, nom complet ou identifiant.</p>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">Cochez les portraits à importer. Nommez les fichiers avec le nom, l’e-mail ou l’identifiant de la personne.</p>
           {!portraitReview.result.matches.length && <p className="text-sm font-medium">Aucun portrait associé.</p>}
           {portraitReview.result.warnings.length > 0 && <ul className="list-inside list-disc text-sm">
             {portraitReview.result.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
@@ -379,7 +401,14 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
             type="search" ref={searchInput} aria-keyshortcuts="Control+k Meta+k"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            aria-label="Filtrer par nom, poste ou habilitation"
+            onKeyDown={event => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (filter) setFilter("");
+              else event.currentTarget.blur();
+            }}
+            aria-label="Rechercher un membre, un téléphone, une équipe ou une habilitation"
             placeholder="Rechercher…   Ctrl K"
             className={`w-56 rounded-lg border py-1.5 pl-9 pr-3 text-xs transition-all focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 dark:focus:ring-primary-400/20 dark:focus:border-primary-400 ${
               dark
@@ -442,10 +471,24 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
           className="rounded-lg border border-zinc-500/25 px-3 py-2 aria-pressed:bg-amber-100 aria-pressed:text-amber-900">
           À vérifier · {scoped.filter(r => review.get(r)?.length).length}
         </button>
-        {(filter || entity || page || issuesOnly) && <button className="px-2 py-2 underline" onClick={resetFilters}>Réinitialiser</button>}
+        {(changesOnly || Boolean(changedIds?.size)) && (
+          <button aria-pressed={changesOnly} onClick={() => setChangesOnly(!changesOnly)}
+            title="Fiches ajoutées ou coordonnées modifiées lors de la dernière mise à jour Excel ou CSV"
+            className="rounded-lg border border-zinc-500/25 px-3 py-2 aria-pressed:bg-primary-100 aria-pressed:text-primary-900">
+            Dernier import · {scoped.filter(r => changedIds?.has(r.id)).length}
+          </button>
+        )}
+        {(filter || entity || page || issuesOnly || changesOnly) && <button className="px-2 py-2 underline" onClick={resetFilters}>Réinitialiser</button>}
       </div>
       {/* Table */}
-      <div className="min-h-0 flex-1 overflow-auto px-6 pb-6 custom-scrollbar">
+      {visibleRows.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-zinc-600 dark:text-zinc-300">
+          <Search aria-hidden="true" className="size-6 text-zinc-400" />
+          <p role="status">{rows.length ? "Aucun membre ne correspond aux filtres." : "Ajoutez un membre ou importez un fichier Excel."}</p>
+          {rows.length > 0 && <button type="button" className="rounded-lg border border-zinc-500/30 px-3 py-2 font-semibold hover:bg-zinc-500/10"
+            onClick={() => { resetFilters(); searchInput.current?.focus(); }}>Afficher tout l’annuaire</button>}
+        </div>
+      ) : <div className="min-h-0 flex-1 overflow-auto px-6 pb-6 custom-scrollbar">
         <table className="w-full min-w-[800px] border-separate border-spacing-0 text-[13px]">
           <thead className="sticky top-0 z-10">
             <tr className={dark ? "bg-editor-bg-dark" : "bg-editor-bg-light"}>
@@ -504,7 +547,7 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
                         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
                         style={{ background: row.accentColor }}
                       >
-                        {initials(row.name) || "?"}
+                        {row.portrait ? <img src={row.portrait} loading="lazy" alt="" className="size-8 rounded-full object-cover" /> : initials(row.name) || "?"}
                       </span>
                       <button type="button" disabled={!row.name.trim()}
                         className="shrink-0 rounded-md p-2 text-primary-700 hover:bg-primary-100 disabled:opacity-40 dark:text-primary-300 dark:hover:bg-primary-950"
@@ -541,16 +584,19 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
                     />
                   </td>
                   <td className="border-b border-zinc-100 px-3 py-1.5 dark:border-zinc-900">
-                    <EditableCell
-                      value={row.entity}
-                      label={`Modifier l’entité de ${row.name || "ce membre"}`}
-                      placeholder="—"
-                      dark={dark}
-                      onCommit={commit("entity")}
-                      onEditingChange={(editing) =>
-                        updateEditingNode(editing ? row.id : null)
-                      }
-                    />
+                    <div className="flex items-center gap-1">
+                      {row.entity && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: capBrand(row.entity).accent }} />}
+                      <EditableCell
+                        value={row.entity}
+                        label={`Modifier l’entité de ${row.name || "ce membre"}`}
+                        placeholder="—"
+                        dark={dark}
+                        onCommit={commit("entity")}
+                        onEditingChange={(editing) =>
+                          updateEditingNode(editing ? row.id : null)
+                        }
+                      />
+                    </div>
                   </td>
                   <td className="border-b border-zinc-100 px-3 py-1.5 dark:border-zinc-900">
                     <EditableCell
@@ -696,16 +742,10 @@ export function Directory({ themeMode, onClose, onSpreadsheetClick }: DirectoryP
                 </tr>
               );
             })}
-            {visibleRows.length === 0 && (
-              <tr>
-                <td colSpan={management ? COLUMNS.length + 2 : 7} className="px-3 py-8 text-center text-zinc-400 dark:text-zinc-550">
-                  {rows.length ? "Aucun résultat" : "Ajoutez un membre ou importez un fichier Excel."}
-                </td>
-              </tr>
-            )}
+
           </tbody>
         </table>
-      </div>
+      </div>}
     </div>
   );
 }

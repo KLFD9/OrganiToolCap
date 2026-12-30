@@ -1,3 +1,4 @@
+import { changedCardIds } from "../lib/directoryEditions";
 import { ChangeReviewDialog } from "./ChangeReviewDialog";
 import { applyPeopleUpdate, planPeopleUpdate, type PeopleUpdatePlan } from "../lib/peopleUpdate";
 import { useEffect, useRef, useState } from "react";
@@ -56,6 +57,7 @@ interface ToolbarProps {
   onToggleGroups: () => void;
   onTogglePresentation: () => void;
   directoryOpen: boolean;
+  onCardsChanged: (ids: Set<string>) => void;
   onToggleDirectory: () => void;
   spreadsheetMode: SpreadsheetMode | null;
   onSpreadsheetModeChange: (mode: SpreadsheetMode | null) => void;
@@ -77,6 +79,7 @@ export function Toolbar({
   onToggleGroups,
   onTogglePresentation,
   directoryOpen,
+  onCardsChanged,
   onToggleDirectory,
   spreadsheetMode,
   onSpreadsheetModeChange,
@@ -127,20 +130,13 @@ export function Toolbar({
 
   useEffect(() => {
     const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!toolbarRef.current?.contains(event.target as Node)) {
-        toolbarRef.current?.querySelectorAll("details[open]").forEach((menu) => menu.removeAttribute("open"));
-      }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (!(event.target instanceof Element && toolbarRef.current?.contains(event.target) && event.target.closest("details"))) {
         toolbarRef.current?.querySelectorAll("details[open]").forEach((menu) => menu.removeAttribute("open"));
       }
     };
     document.addEventListener("pointerdown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
     return () => {
       document.removeEventListener("pointerdown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
     };
   }, []);
 
@@ -182,6 +178,7 @@ export function Toolbar({
 
   const showAll = () => {
     closeMenus();
+    if (directoryOpen) onToggleDirectory();
     useOrgChartStore.getState().setTeamView(null);
     requestAnimationFrame(() => fitView({ duration: motionDuration(300), padding: 0.2 }));
   };
@@ -381,6 +378,7 @@ export function Toolbar({
   };
 
   const handleAutoLayout = async () => {
+    if (directoryOpen) onToggleDirectory();
     setBusy(true);
     try {
       // Rangement optimisé pour le format de page du document : la meilleure
@@ -414,7 +412,7 @@ export function Toolbar({
       ? "text-zinc-300 hover:bg-zinc-800"
       : "text-zinc-600 hover:bg-zinc-100"
   }`;
-  const menuPanel = `absolute top-[calc(100%+8px)] z-50 w-64 rounded-xl border p-1.5 shadow-2xl ${
+  const menuPanel = `absolute top-[calc(100%+8px)] z-50 max-h-[calc(100dvh-5rem)] w-64 overflow-y-auto overscroll-contain rounded-xl border p-1.5 shadow-2xl ${
     themeMode === "dark"
       ? "border-zinc-800 bg-zinc-950 shadow-black/40"
       : "border-zinc-200 bg-white shadow-zinc-300/40"
@@ -428,7 +426,33 @@ export function Toolbar({
   }}><FileSpreadsheet className="h-4 w-4 shrink-0 text-zinc-400" /><span><b className="block font-semibold">Excel / CSV</b><small className="text-zinc-500 dark:text-zinc-400">Créer ou actualiser</small></span></button>;
 
   return (
-    <div ref={toolbarRef} className={`relative z-20 flex h-14 w-full shrink-0 items-center gap-1 border-b px-2 transition-colors sm:gap-3 sm:px-3 ${
+    <div ref={toolbarRef} data-editor-toolbar onBlur={(event) => {
+      const menu = event.target.closest("details");
+      if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+    }} onKeyDownCapture={(event) => {
+      if (!(event.target instanceof Element) || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+      const menu = event.target.closest("details");
+      if (!menu || !event.currentTarget.contains(menu)) return;
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        event.preventDefault();
+        menu.open = false;
+        menu.querySelector("summary")?.focus();
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      if (!menu.open && (event.key === "Home" || event.key === "End")) return;
+      const commands = Array.from(menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+      if (!commands.length) return;
+      event.stopPropagation();
+      event.preventDefault();
+      menu.open = true;
+      const index = commands.findIndex(button => button === event.target);
+      const last = commands.length - 1;
+      const next = event.key === "Home" ? 0 : event.key === "End" ? last
+        : event.key === "ArrowDown" ? (index + 1) % commands.length : index <= 0 ? last : index - 1;
+      commands[next].focus();
+    }} className={`relative z-20 flex h-14 w-full shrink-0 items-center gap-1 border-b px-2 transition-colors sm:gap-3 sm:px-3 ${
         themeMode === "dark"
           ? "border-zinc-800 bg-[#111113] text-text-dark"
           : "border-zinc-200/80 bg-white text-text-light"
@@ -490,12 +514,12 @@ export function Toolbar({
       </nav>
 
       <details className="relative 2xl:hidden" onToggle={handleMenuToggle}>
-        <summary className={`${menuTrigger} px-2.5`} aria-label="Ouvrir le menu principal">
+        <summary className={`${menuTrigger} px-2.5`} aria-label="Outils">
           <SlidersHorizontal className="h-4 w-4" />
           <span className="hidden lg:inline">Outils</span>
           <ChevronDown className="hidden h-3 w-3 lg:block" />
         </summary>
-        <div className={`${menuPanel} left-0 grid w-72 grid-cols-2 gap-1`}>
+        <div className={`${menuPanel} left-0 grid w-72 max-w-[calc(100vw-5rem)] grid-cols-2 gap-1 max-[375px]:grid-cols-1`}>
           <button data-action="open" className={menuItem} onClick={() => { closeMenus(); void handleOpen(); }}><FolderOpen className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Ouvrir</span></button>
           {excelMenuItem}
         <button className={menuItem} onClick={() => { closeMenus(); compareInputRef.current?.click(); }}><GitCompareArrows className="h-4 w-4 text-zinc-400" /><span className="font-semibold">Comparer</span></button>
@@ -629,6 +653,7 @@ export function Toolbar({
             const { snapshot, file, plan } = pendingUpdate;
             const result = applyPeopleUpdate(file, plan, ids);
             if (snapshot.applyPeopleChanges(snapshot, result)) {
+              onCardsChanged(changedCardIds(snapshot.nodes, result.nodes));
               const arrivals = plan.arrivals.filter((row) => ids.has(row.id)).length;
               setNotice(result.skipped.length
                 ? `Mise à jour appliquée. Rattachements à vérifier : ${result.skipped.join(", ")}.`

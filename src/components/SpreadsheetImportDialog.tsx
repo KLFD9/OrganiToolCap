@@ -3,6 +3,7 @@ import { FileSpreadsheet, ShieldCheck, X } from "lucide-react";
 import {
   CsvFormatError,
   detectPeopleColumns,
+  inspectPeopleRows,
   importPeopleRows,
   type CsvImportResult,
   type PeopleColumnKey,
@@ -52,6 +53,8 @@ export function SpreadsheetImportDialog({
   const [columnChoices, setColumnChoices] = useState<Record<number, boolean>>({});
   const sheet = sheets[sheetIndex];
   const header = sheet?.rows[headerRow] ?? [];
+  const missingName = mapping.name === undefined && mapping.givenName === undefined && mapping.familyName === undefined;
+  const issues = useMemo(() => sheet && !missingName ? inspectPeopleRows(sheet.rows, mapping, headerRow) : [], [sheet, mapping, headerRow, missingName]);
   const preview = useMemo(() => sheet?.rows.slice(headerRow + 1, headerRow + 5) ?? [], [sheet, headerRow]);
 
   const qualificationColumns = Object.fromEntries(header.flatMap((label, index) => {
@@ -139,11 +142,17 @@ export function SpreadsheetImportDialog({
             </label>
           </div>
 
-          <section className="mt-5">
-            <h3 className="text-xs font-bold">Correspondance des colonnes</h3>
+          {missingName && <p role="alert" className="mt-3 text-sm">Associez une colonne de nom ou de prénom.</p>}
+          {issues.length === 1 && <p role="status" className="mt-3 text-xs text-amber-800 dark:text-amber-200">{issues[0]}</p>}
+          {issues.length > 1 && <details className="mt-3 text-xs text-amber-800 dark:text-amber-200">
+            <summary className="cursor-pointer font-semibold">À vérifier ({issues.length}) · {issues[0]}</summary>
+            <ul className="mt-1 max-h-32 overflow-auto">{issues.slice(1).map(issue => <li key={issue}>{issue}</li>)}</ul>
+          </details>}
+          <details key={sheetIndex + "-" + headerRow} open={missingName || undefined} className="mt-5">
+            <summary className="cursor-pointer text-sm font-semibold">Correspondance des colonnes · {Object.keys(mapping).length} associées</summary>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {FIELDS.map((field) => (
-                <label key={field.key} className="flex min-w-0 flex-col gap-2 rounded-xl border border-zinc-200 px-3 py-2.5 text-xs dark:border-zinc-800">
+                <label key={field.key} className="flex min-w-0 flex-col gap-1 text-xs font-medium">
                   <span>{field.label}{field.required ? " *" : ""}</span>
                   <select aria-label={`Colonne ${field.label}`} value={mapping[field.key] ?? ""} onChange={(event) => mapField(field.key, event.target.value)} className={`w-full min-w-0 rounded-lg border px-2 py-1.5 ${input}`}>
                     <option value="">Non utilisée</option>
@@ -152,9 +161,9 @@ export function SpreadsheetImportDialog({
                 </label>
               ))}
             </div>
-          </section>
+          </details>
 
-          <details className="mt-4 rounded-xl border border-zinc-300 p-3 text-sm dark:border-zinc-700">
+          <details className="mt-5 border-y border-zinc-500/20 py-3 text-sm">
             <summary className="cursor-pointer font-semibold">Colonnes d’habilitation · {Object.keys(qualificationColumns).length}</summary>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               {header.map((label, index) => !Object.values(mapping).includes(index) && <label key={index} className="flex items-start gap-2">
@@ -164,16 +173,16 @@ export function SpreadsheetImportDialog({
             </div>
           </details>
 
-          {updating && <section className="mt-4 space-y-3 rounded-xl bg-zinc-100 p-3 text-xs dark:bg-zinc-900">
+          {updating && <section className="mt-4 space-y-3 text-xs">
             <p>Reconnaissance par identifiant de fiche, sinon par e-mail unique. Les personnes absentes de la liste sont conservées. Les identifiants des responsables priment sur leurs noms.</p>
             <label className="flex items-start gap-2"><input type="checkbox" checked={matchNames} onChange={(event) => setMatchNames(event.target.checked)} /><span>Pour les lignes sans e-mail ni identifiant, rapprocher par nom complet unique. Les noms ambigus ou inconnus sont ignorés.</span></label>
             {!matchNames && mapping.email === undefined && mapping.id === undefined && <p role="alert" className="font-semibold text-amber-800 dark:text-amber-200">Associez une colonne « E-mail » ou « Identifiant » pour reconnaître les fiches.</p>}
-            <label className="flex items-start gap-2"><input type="checkbox" checked={clearEmpty} onChange={(event) => setClearEmpty(event.target.checked)} className="mt-0.5 accent-primary-700" /><span>Effacer les valeurs lorsque les cellules sont vides, y compris le responsable. Seules les colonnes associées sont concernées ; les effacements seront visibles dans l’aperçu.</span></label>
+            <label className="flex items-start gap-2"><input type="checkbox" checked={clearEmpty} onChange={(event) => setClearEmpty(event.target.checked)} className="mt-0.5 accent-primary-700" /><span>Effacer les données correspondant aux cellules vides, responsable compris. Vérifiez les suppressions dans l’aperçu.</span></label>
             {!clearEmpty && <p>Par défaut, les cellules vides conservent les valeurs actuelles.</p>}
             {clearEmpty && mapping.managerId !== undefined && mapping.manager !== undefined && <p>Pour retirer un responsable, videz les deux cellules « Responsable » et « Identifiant responsable ».</p>}
           </section>}
 
-          <section className="mt-5 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800">
+          <section className="mt-5 overflow-hidden border-y border-zinc-500/20">
             <div className="overflow-x-auto">
               <table className="min-w-full text-left text-[11px]">
                 <thead className="bg-zinc-100 dark:bg-zinc-900"><tr>{header.map((cell, index) => <th key={index} className="whitespace-nowrap px-3 py-2 font-bold">{cell || `Colonne ${index + 1}`}</th>)}</tr></thead>

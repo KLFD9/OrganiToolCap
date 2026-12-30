@@ -1,3 +1,4 @@
+import { inspectPeopleRows, detectPeopleColumns as mapHeaders } from "./csvImport";
 import { describe, expect, it } from "vitest";
 import {
   CsvFormatError,
@@ -152,4 +153,15 @@ describe("importPeopleRows", () => {
   it("refuse un mapping sans colonne Nom", () => {
     expect(() => importPeopleRows([["Poste"], ["DG"]], { role: 0 })).toThrow(CsvFormatError);
   });
+});
+
+it("checks actual spreadsheet line numbers and business headers", () => {
+  const rows = [[], ["Nom", "Prénom", "Adresse mail", "Matricule", "Mobile pro", "Intitulé du poste"],
+    ["A", "", "a@b.fr", "1"], [], ["B", "", "A@b.fr", "1"], ["", "", "X"], ["C", "", "bad"]];
+  const mapping = mapHeaders(rows[1]);
+  expect(mapping).toEqual({ familyName: 0, givenName: 1, email: 2, id: 3, phone: 4, role: 5 });
+  expect(inspectPeopleRows(rows, mapping, 1)).toEqual([
+    "E-mail répété aux lignes 3 et 5.", "Identifiant répété aux lignes 3 et 5.",
+    "Ligne 6 ignorée, nom manquant.", "Ligne 7 · e-mail à vérifier.",
+  ]);
 });

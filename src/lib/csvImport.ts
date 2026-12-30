@@ -1,3 +1,4 @@
+import { entityLabel } from "./capBrand";
 import type { OrgEdge, OrgNode } from "../types/orgchart";
 import { wouldCreateHierarchyCycle } from "./hierarchy";
 
@@ -48,16 +49,16 @@ function normalize(value: string): string {
 }
 
 const COLUMN_ALIASES: Record<PeopleColumnKey, string[]> = {
-  id: ["identifiant", "id", "identifiant organitool"],
-  managerId: ["identifiant responsable", "responsable id", "manager id"],
+  id: ["identifiant", "id", "identifiant organitool", "matricule"],
+  managerId: ["identifiant responsable", "responsable id", "manager id", "matricule manager", "matricule responsable"],
   givenName: ["prenom", "prenoms", "first name", "given name"],
   familyName: ["nom de famille", "surname", "last name", "family name"],
-  name: ["nom", "name", "nom complet", "prenom nom", "collaborateur", "personne"],
-  role: ["poste", "role", "fonction", "title", "intitule", "intitule de poste"],
+  name: ["nom", "name", "nom complet", "prenom nom", "nom et prenom", "nom prenom", "collaborateur", "personne"],
+  role: ["poste", "role", "fonction", "title", "intitule", "intitule de poste", "intitule du poste"],
   entity: ["entite", "societe", "entreprise", "filiale", "entity", "company"],
   department: ["pole", "departement", "department", "service", "equipe", "direction", "bu"],
-  email: ["email", "e-mail", "mail", "courriel", "adresse e-mail", "adresse email"],
-  phone: ["telephone", "tel", "phone", "numero", "gsm", "mobile", "portable", "numero de telephone"],
+  email: ["email", "e-mail", "mail", "courriel", "adresse e-mail", "adresse email", "adresse mail", "email professionnel"],
+  phone: ["telephone", "tel", "phone", "numero", "gsm", "mobile", "portable", "numero de telephone", "telephone professionnel", "mobile pro", "portable professionnel"],
   manager: ["responsable", "manager", "n+1", "superieur", "rattachement", "reports to", "responsable direct"],
 };
 
@@ -211,7 +212,7 @@ export function importPeopleRows(
         ...(givenName ? { givenName } : {}),
         ...(familyName ? { familyName } : {}),
         role: cellAt(row, columns.role),
-        ...(columns.entity !== undefined ? { entity: cellAt(row, columns.entity) } : {}),
+        ...(columns.entity !== undefined ? { entity: entityLabel(cellAt(row, columns.entity)) } : {}),
         department: cellAt(row, columns.department),
         email,
         phone: cellAt(row, columns.phone),
@@ -290,4 +291,28 @@ export function importPeopleCsv(text: string): CsvImportResult {
   }
 
   return importPeopleRows(rows, columns);
+}
+
+export function inspectPeopleRows(rows: string[][], mapping: PeopleColumnMapping, header: number) {
+  const issues: string[] = [];
+  const seen = new Map<string, number>();
+  for (let i = header + 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row.some(value => value.trim())) continue;
+    const read = (key: PeopleColumnKey) => row[mapping[key] ?? -1]?.trim() ?? "";
+    if (!read("name") && !read("givenName") && !read("familyName")) {
+      issues.push("Ligne " + (i + 1) + " ignorée, nom manquant.");
+      continue;
+    }
+    const email = read("email").toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+$/.test(email)) issues.push("Ligne " + (i + 1) + " · e-mail à vérifier.");
+    for (const [label, value] of [["E-mail", email], ["Identifiant", read("id")]]) {
+      if (!value) continue;
+      const key = label + value;
+      const first = seen.get(key);
+      if (first) issues.push(label + " répété aux lignes " + first + " et " + (i + 1) + ".");
+      else seen.set(key, i + 1);
+    }
+  }
+  return issues;
 }

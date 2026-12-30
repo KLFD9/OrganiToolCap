@@ -1,3 +1,4 @@
+import { capBrand } from "./capBrand";
 import { groupDirectory } from "./directoryEditions";
 import { jsPDF } from "jspdf";
 import { applyPdfMetadata } from "./pdfExport";
@@ -19,6 +20,7 @@ export function directoryPdf(rows: Contact[], title: string, compact = false) {
   function header() {
     pdf.setFillColor(purple).rect(14, 14, 22, 14, "F");
     label("CAP", 18, 23, 16, "#ffffff", true);
+    pdf.setFillColor(capBrand(section).accent).rect(14, 28, 22, 1.2, "F");
     label("Annuaire téléphonique", 42, 23, 19, "#25222a", true);
     const date = new Date().toLocaleDateString("fr-FR");
     label(date, 174, 22, 10, purple, true);
@@ -37,6 +39,7 @@ export function directoryPdf(rows: Contact[], title: string, compact = false) {
   groups.forEach(([entity, members], index) => {
     if (index) pdf.addPage();
     section = entity;
+    if (entity) pdf.outline.add(null, entity, { pageNumber: pdf.getNumberOfPages() });
     header();
     members.forEach((row, i) => {
       function lines(text: string, size: number, width: number, bold = false): string[] {

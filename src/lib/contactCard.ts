@@ -1,3 +1,4 @@
+import { entityLabel } from "./capBrand";
 export function matchesPhone(phone: string, query: string) {
   const digits = query.replace(/\D/g, "");
   return digits.length > 0 && /^[+\d ().-]+$/.test(query) && phone.replace(/\D/g, "").includes(digits);
@@ -23,7 +24,7 @@ export function vCard(person: Contact) {
   return [
     "BEGIN:VCARD", "VERSION:3.0", "FN:" + name, "N:" + name + ";;;;",
     person.role.trim() && "TITLE:" + escapeField(person.role),
-    "ORG:" + escapeField(person.entity?.trim() || "CAP") + (person.department.trim() ? ";" + escapeField(person.department) : ""),
+    "ORG:" + escapeField(entityLabel(person.entity) || "CAP") + (person.department.trim() ? ";" + escapeField(person.department) : ""),
     person.phone.trim() && "TEL;TYPE=WORK,VOICE:" + escapeField(person.phone),
     person.email.trim() && "EMAIL;TYPE=INTERNET,WORK:" + escapeField(person.email),
     "END:VCARD",
@@ -50,46 +51,23 @@ export async function contactKit(filename: string, data: string, image: string) 
   return zip.generateAsync({ type: "blob" });
 }
 
-export async function cardImage(person: Contact, date = new Date()) {
-  const { default: createQR } = await import("qrcode-generator");
-  const qr = createQR(0, "M");
-  // Le mode Byte de la bibliothèque lit l'octet faible de chaque caractère.
-  const bytes = new TextEncoder().encode(vCard(person));
+// Certains lecteurs anciens ignorent même l’indication ECI du QR.
+export function qrPayload(person: Contact, compatibility = false) {
+  const data = vCard(person);
+  if (!compatibility) return data;
+  return data.normalize("NFD").replace(/\p{M}/gu, "")
+    .replaceAll("œ", "oe").replaceAll("Œ", "OE").replaceAll("æ", "ae").replaceAll("Æ", "AE")
+    .replace(/[’‘]/g, "'").replace(/[–—]/g, "-").replace(/\u00a0/g, " ");
+}
+
+export async function cardImage(person: Contact, compatibility = false, batch = false) {
+  const bytes = new TextEncoder().encode(qrPayload(person, compatibility));
   if (bytes.length > 1000) throw new Error("Carte trop dense");
-  qr.addData(String.fromCharCode(...bytes), "Byte");
-  qr.make();
-  const canvas = document.createElement("canvas");
-  canvas.width = 1080;
-  canvas.height = 1560;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#472F74";
-  ctx.fillRect(0, 0, 1080, 1560);
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 46px Arial";
-  ctx.fillText(person.entity?.trim() || "CAP", 60, 75, 710);
-  ctx.font = "32px Arial";
-  ctx.textAlign = "right";
-  ctx.fillText(date.toLocaleDateString("fr-FR"), 1020, 70);
-  ctx.translate(0, 110);
-  ctx.textAlign = "center";
-  ctx.font = "bold 62px Arial";
-  ctx.fillText(person.name, 540, 115, 920);
-  ctx.font = "38px Arial";
-  ctx.fillText([person.role, person.department].filter(Boolean).join(" · "), 540, 185, 920);
-  ctx.fillRect(60, 240, 960, 960);
-  const count = qr.getModuleCount();
-  const size = Math.floor(960 / (count + 8));
-  const offset = Math.floor((960 - size * count) / 2);
-  ctx.fillStyle = "#14111c";
-  for (let y = 0; y < count; y++) {
-    for (let x = 0; x < count; x++) {
-      if (qr.isDark(y, x)) ctx.fillRect(60 + offset + x * size, 240 + offset + y * size, size, size);
-    }
-  }
-  ctx.fillStyle = "#fff";
-  ctx.font = "bold 48px Arial";
-  ctx.fillText(person.phone, 540, person.email ? 1295 : 1325, 920);
-  ctx.font = "40px Arial";
-  ctx.fillText(person.email, 540, person.phone ? 1365 : 1325, 920);
-  return canvas.toDataURL("image/png");
+  const { default: { QrCode, QrSegment } } = await import("nayuki-qr-code-generator");
+  const payload = QrSegment.makeBytes(Array.from(bytes));
+  // ECI 26 signale UTF-8. Les QR entièrement ASCII restent lisibles sans ECI.
+  const segments = bytes.some(byte => byte >= 128) ? [QrSegment.makeEci(26), payload] : [payload];
+  const qr = QrCode.encodeSegments(segments, QrCode.Ecc.MEDIUM);
+  const { renderCard } = await import("./renderCard");
+  return renderCard(person, qr, batch);
 }

@@ -1,7 +1,9 @@
+import type { OrgNode } from "../types/orgchart";
+import { entityLabel } from "./capBrand";
 import { cardFilename, cardImage, vCard, type Contact } from "./contactCard";
 
 export function entityName(person: Contact) {
-  return person.entity?.trim() || "Sans entité";
+  return entityLabel(person.entity) || "Sans entité";
 }
 
 export function groupDirectory(rows: Contact[]) {
@@ -31,7 +33,7 @@ export function reviewContacts<T extends Contact>(rows: T[]) {
   }));
 }
 
-export async function buildCardBatch(rows: Contact[], progress: (count: number) => void, signal: AbortSignal) {
+export async function buildCardBatch(rows: Contact[], progress: (count: number) => void, signal: AbortSignal, compatibility = false) {
   const { default: JSZip } = await import("jszip");
   const zip = new JSZip();
   const date = new Date();
@@ -39,12 +41,22 @@ export async function buildCardBatch(rows: Contact[], progress: (count: number) 
     signal.throwIfAborted();
     const name = cardFilename(row.name, date);
     const path = String(i + 1).padStart(3, "0") + "-" + name + "/" + name;
-    const image = await cardImage(row, date);
-    zip.file(path + ".png", image.split(",")[1], { base64: true });
+    const image = await cardImage(row, compatibility, true);
+    const extension = image.startsWith("data:image/jpeg") ? ".jpg" : ".png";
+    zip.file(path + extension, Uint8Array.from(atob(image.split(",")[1]), c => c.charCodeAt(0)));
     zip.file(path + ".vcf", vCard(row));
     progress(i + 1);
     await new Promise(resolve => setTimeout(resolve, 0));
   }
   signal.throwIfAborted();
   return zip.generateAsync({ type: "blob" });
+}
+
+export function changedCardIds(before: OrgNode[], after: OrgNode[]) {
+  const prior = new Map(before.map(node => [node.id, node.data]));
+  const fields = ["name", "role", "department", "phone", "email", "entity"] as const;
+  return new Set(after.filter(({ id, data }) => {
+    const old = prior.get(id);
+    return !old || fields.some(key => (old[key] ?? "").trim() !== (data[key] ?? "").trim());
+  }).map(node => node.id));
 }

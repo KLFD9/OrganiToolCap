@@ -1,3 +1,4 @@
+import { entityLabel } from "./capBrand";
 import { isHierarchyEdge, type OrgEdge, type OrgNode } from "../types/orgchart";
 
 /**
@@ -43,7 +44,7 @@ export function buildPeopleCsv(nodes: OrgNode[], edges: OrgEdge[], includeIds = 
         node.data.email ?? "",
         node.data.phone ?? "",
         manager,
-        ...(withEntity ? [node.data.entity ?? ""] : []),
+        ...(withEntity ? [entityLabel(node.data.entity)] : []),
         ...(includeIds ? [node.id, parent?.id ?? "", node.data.givenName ?? "", node.data.familyName ?? "", ...labels.map((label) => qualifications.get(label) ?? "")] : []),
       ]
         .map(escapeCsvCell)

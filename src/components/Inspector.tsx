@@ -1,3 +1,5 @@
+import { planBranch } from "../lib/branchLayout";
+import { capBrands, entityLabel } from "../lib/capBrand";
 import { qualificationGroup } from "../lib/qualificationGroup";
 import { QualificationsEditor } from "./QualificationsEditor";
 import { localImageSource } from "../lib/localImage";
@@ -86,7 +88,7 @@ function imageAspect(url: string | undefined): Promise<number> {
   });
 }
 
-const panelClass = "flex h-full min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto px-4 pt-12 pb-4 custom-scrollbar xl:pt-4";
+const panelClass = "flex h-full min-w-0 flex-col gap-3 overflow-x-hidden overflow-y-auto px-4 pt-12 pb-4 custom-scrollbar xl:pt-4";
 const fieldLabel = "text-xs font-medium text-zinc-700 dark:text-zinc-300";
 const actionClass = "inline-flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-center text-xs font-medium text-zinc-700 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-primary-500 disabled:cursor-default disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800";
 
@@ -102,13 +104,13 @@ const sectionTones: Record<SectionTone, string> = {
 
 function InspectorSection({ title, icon: Icon, tone = "violet", children }: { title: string; icon: LucideIcon; tone?: SectionTone; children: ReactNode }) {
   return (
-    <details className="group/section overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900/40">
-      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-zinc-100 dark:hover:bg-zinc-800/70 [&::-webkit-details-marker]:hidden">
-        <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-lg ${sectionTones[tone]}`}><Icon className="size-4" /></span>
+    <details className="group/section border-t border-zinc-500/15">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-md px-1 py-1 text-sm font-medium text-zinc-800 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-zinc-100 dark:hover:bg-zinc-800/70 [&::-webkit-details-marker]:hidden">
+        <span aria-hidden="true" className={`grid size-6 shrink-0 place-items-center rounded-md ${sectionTones[tone]}`}><Icon className="size-4" /></span>
         <span className="min-w-0 flex-1">{title}</span>
         <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-zinc-500 group-open/section:rotate-180" />
       </summary>
-      <div className="space-y-3 px-3 pt-1 pb-3">{children}</div>
+      <div className="space-y-3 px-1 pt-1 pb-2">{children}</div>
     </details>
   );
 }
@@ -440,9 +442,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
           title={`${selectedNodeIds.length} membres`}
         />
 
-        <div className={`rounded-xl border p-4 space-y-4 ${
-          themeMode === "dark" ? "border-zinc-800/80 bg-zinc-900/10" : "border-zinc-200 bg-zinc-50/20"
-        }`}>
+        <div className="space-y-4 border-t border-zinc-500/15 pt-3">
           <div className="flex items-center gap-2 pb-1.5 border-b border-zinc-100 dark:border-zinc-900/50">
             <Palette className="h-4 w-4 text-primary-500" />
             <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300">
@@ -785,7 +785,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
       <SelectionContextHeader
         icon={<Briefcase className="h-4 w-4" />}
         title={selected.data.name || "Sans nom"}
-        description="Fiche membre"
+        description={[selected.data.entity, selected.data.department].filter(Boolean).join(" · ") || "Fiche membre"}
       >
         {teamSize && teamSize.total > 0 && (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-white/70 px-2.5 py-1 text-[10px] font-semibold text-primary-700 dark:bg-primary-950/40 dark:text-primary-300">
@@ -793,6 +793,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             <span>Équipe : {teamSize.direct} direct{teamSize.direct > 1 ? "s" : ""} · {teamSize.total} au total</span>
           </div>
         )}
+        {teamSize && teamSize.total > 0 && <BranchAction id={selected.id} />}
       </SelectionContextHeader>
 
       <div className="space-y-3">
@@ -857,13 +858,17 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             type="text" list="cap-entities"
             value={selected.data.entity ?? ""}
             onFocus={() => updateEditingNode(selected.id)}
-            onBlur={() => updateEditingNode(null)}
+            onBlur={(e) => {
+              const entity = entityLabel(e.target.value);
+              if (entity !== e.target.value) updateNodeData(selected.id, { entity });
+              updateEditingNode(null);
+            }}
             onChange={(e) => updateNodeData(selected.id, { entity: e.target.value })}
             className={inputClass}
           />
         </label>
         <datalist id="cap-entities">
-          {["CAP Generator", "CAP Engine Power", "CAP Marine Power", "CAP Rental", "CAP Tableau Distribution (TND)"].map(name => <option key={name} value={name} />)}
+          {capBrands.map(({ name }) => <option key={name} value={name} />)}
         </datalist>
       </div>
       <button type="button" onClick={() => addNode(selected.id)} className={`${actionClass} border-primary-300 text-primary-700 dark:border-primary-700 dark:text-primary-200`}>
@@ -964,7 +969,7 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
             ))}
           </div>
         </InspectorSection>
-        <InspectorSection title="Liens fonctionnels" icon={Link2} tone="mint">
+        {(dottedManagers.length > 0 || dottedCandidates.length > 0) && <InspectorSection title="Liens fonctionnels" icon={Link2} tone="mint">
           <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">Ces rattachements apparaissent en pointillés et ne changent pas le responsable hiérarchique.</p>
           <div className="flex flex-col gap-2">
             {dottedManagers.map(({ edge, manager }) => (
@@ -1007,9 +1012,8 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
                 <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
               </div>
             )}
-            {!dottedManagers.length && !dottedCandidates.length && <span className={fieldLabel}>Aucun autre membre disponible</span>}
           </div>
-        </InspectorSection>
+        </InspectorSection>}
         <InspectorSection title="Autres actions" icon={MoreHorizontal} tone="rose">
           <button
             onClick={() => duplicateNode(selected.id)}
@@ -1048,4 +1052,19 @@ export function Inspector({ themeMode = "light" }: InspectorProps) {
       </div>
     </div>
   );
+}
+
+function BranchAction({ id }: { id: string }) {
+  const [notice, setNotice] = useState("");
+  return <div className="mt-2 text-xs">
+    <button type="button" className="cursor-pointer rounded-md bg-primary-50 px-2.5 py-1.5 font-semibold text-primary-800 hover:bg-primary-100 dark:bg-primary-900 dark:text-primary-100"
+      onClick={() => {
+        const state = useOrgChartStore.getState();
+        const plan = planBranch(state, id);
+        if (typeof plan === "string") return setNotice(plan);
+        state.setNodePositions(plan);
+        setNotice("Branche rangée.");
+      }}>Ranger la branche</button>
+    <div role="status" className="mt-1 font-normal">{notice}</div>
+  </div>;
 }

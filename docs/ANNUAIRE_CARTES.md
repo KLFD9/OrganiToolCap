@@ -17,7 +17,23 @@ Les fichiers sont générés localement. Un QR contient le contact en clair. Il 
 3. **À vérifier** signale les noms provisoires, les coordonnées ou entités manquantes et les e-mails partagés. Une adresse d’équipe peut être volontaire. Désactiver ce filtre avant une édition complète.
 4. **Diffuser** prend une copie des lignes affichées à cet instant. Si un collègue modifie le document pendant la préparation, fermer puis rouvrir le dialogue. Contrôler les effectifs par société. Les choix de pôle, téléphone et e-mail ne modifient pas les fiches.
 5. Le PDF commence chaque entité sur une feuille distincte et conserve le tri à l’intérieur de chaque groupe. Le format compact utilise 10 points pour le nom et le numéro, 9 points pour le détail, jusqu’à 20 fiches courtes par page. Décocher le format compact pour augmenter les espacements. Voir [l’exemple de 200 fiches fictives](apercus/annuaire.pdf).
-6. **Cartes ZIP** prépare un dossier numéroté par personne, avec image PNG et contact VCF. Les homonymes ont des dossiers distincts. Les personnes sans nom définitif ou sans téléphone et e-mail disponibles sont exclues du lot. L’archive est destinée au gestionnaire. Vérifier les coordonnées avant de remettre chaque dossier individuellement.
+6. **Cartes de visite** prépare un dossier numéroté par personne, avec image JPG de 720 × 1 280 pixels et contact VCF. Les homonymes ont des dossiers distincts. Les personnes sans nom définitif ou sans téléphone et e-mail disponibles sont exclues du lot. L’archive est destinée au gestionnaire. Vérifier les coordonnées avant de remettre chaque dossier individuellement.
+
+## Mettre à jour les cartes après un import
+
+Après une mise à jour Excel ou CSV, **Dernier import** isole les arrivées et les fiches dont le nom, le poste, le pôle, l’entité, le téléphone ou l’e-mail ont changé. Vérifier les lignes puis choisir **Diffuser → Cartes de visite**. Le filtre mémorise uniquement les identifiants concernés par cette opération pendant la session. Il ne suit ni la remise effective des cartes ni les annulations ultérieures.
+
+L’image individuelle PNG mesure 1 080 × 1 920 pixels. La carte porte la signature By CAP et les couleurs de l’entité. Engine utilise son logo sans bandeau. Pour les autres entités, le symbole CAP est accompagné du nom en toutes lettres. Le reflet dans l’aperçu reste hors du QR et disparaît si la réduction des animations est activée. Une entité libre conserve son nom et utilise le logo du groupe. Les noms historique et actuel de Marine et Engine restent séparés. Les anciens libellés anglais de Générateur sont reconnus.
+
+[Voir trois exemples fictifs](apercus/cartes.png) · [Essayer le QR de démonstration](apercus/carte-cap.png)
+
+Dans **Annuaire PDF**, ouvrir **Aperçu avant impression** pour contrôler les pages et ajuster les options. Les signets du lecteur PDF permettent de passer directement à une entité. Les PDF vectoriels des organigrammes multipages comportent aussi des signets reprenant les noms des pages. Vérifier ces noms avant une diffusion externe.
+
+## Accents au scan
+
+Le QR précise l’encodage UTF-8 avec ECI 26 lorsque le texte le nécessite. Si un téléphone affiche encore des caractères inattendus, ouvrir **Accents mal lus au scan ?**, cocher **QR sans accents**, puis enregistrer à nouveau l’image. Ce réglage simplifie les caractères latins dans le QR uniquement. Le texte visible, le VCF et le document gardent les accents. Les images déjà envoyées doivent être remplacées.
+
+Comparer la [carte avec accents](apercus/carte-cap.png) et la [carte de compatibilité](apercus/carte-compatibilite.png) sur le même téléphone avant de diffuser tout un lot.
 
 ## Distribution CAP sans base de données
 
@@ -29,9 +45,9 @@ Les fichiers sont générés localement. Un QR contient le contact en clair. Il 
 | Technicien | Préférer le numéro d’agence ou d’astreinte approuvé si le mobile est privé. Le numéro exporté reprend la fiche source. |
 | Personnel habilité | Conserver les justificatifs dans le circuit interne. Vérifier aussi les champs libres, notamment le poste. Une carte ne certifie ni une habilitation ni sa validité. |
 
-**Remise.** Vérifier les homonymes avec l’adresse professionnelle. Envoyer le PNG comme fichier original en message individuel via le canal interne habituel. Utiliser un objet stable « CAP – Ma carte de visite » pour la retrouver. Le kit ZIP individuel contient aussi le VCF et le mode d’emploi. Réserver ce format à ceux qui savent décompresser une archive. Le bouton de partage natif, si le navigateur prend en charge les fichiers, ouvre la feuille de partage de l’appareil avec le PNG seul.
+**Remise.** Vérifier les homonymes avec l’adresse professionnelle. Envoyer l’image comme fichier original en message individuel via le canal interne habituel. Utiliser un objet stable « CAP – Ma carte de visite » pour la retrouver. Le kit ZIP individuel contient aussi le VCF et le mode d’emploi. Réserver ce format à ceux qui savent décompresser une archive. Le bouton de partage natif, si le navigateur prend en charge les fichiers, ouvre la feuille de partage de l’appareil avec le PNG seul.
 
-**Remplacement.** Le référent corrige la fiche, enregistre le document et régénère la carte. La date de production figure sur l’image et dans le nom des fichiers. En cas de deuxième édition le même jour, préciser l’heure dans le message. Le collaborateur remplace son favori, supprime la copie obsolète et confirme la réception. Un destinataire ayant déjà importé le VCF doit corriger son contact. À un départ, traiter le numéro et l’adresse auprès des services concernés.
+**Remplacement.** Le référent corrige la fiche, enregistre le document et régénère la carte. La date de production figure dans le nom des fichiers. En cas de deuxième édition le même jour, préciser l’heure dans le message. Le collaborateur remplace son favori, supprime la copie obsolète et confirme la réception. Un destinataire ayant déjà importé le VCF doit corriger son contact. À un départ, traiter le numéro et l’adresse auprès des services concernés.
 
 **Évolution possible.** Si les changements deviennent fréquents, un QR contenant une URL stable pourrait pointer vers une page individuelle statique sur un hébergement approuvé. Aucun besoin de base pour remplacer le fichier publié, mais il faut gérer accès, publication et retrait. Un lien transférable ne garantit pas la confidentialité. La consultation demanderait une connexion et les contacts déjà importés resteraient inchangés. Cette option n’est pas activée.
 

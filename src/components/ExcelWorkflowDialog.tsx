@@ -14,32 +14,31 @@ export function ExcelWorkflowDialog({ mode, onModeChange, onCancel, onChooseFile
   const nodes = useOrgChartStore((state) => state.nodes);
   const edges = useOrgChartStore((state) => state.edges);
   const title = useOrgChartStore((state) => state.meta.title);
-  return <Modal titleId="excel-workflow-title" onCancel={onCancel} className="max-w-xl border-zinc-200 bg-white text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100">
-    <header className="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
-      <h2 id="excel-workflow-title" className="flex items-center gap-2 font-bold"><FileSpreadsheet className="size-5 text-primary-600" /> Travailler avec Excel</h2>
-      <button type="button" aria-label="Fermer le parcours Excel" onClick={onCancel} className="rounded-lg p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"><X className="size-4" /></button>
+  const updating = mode === "update";
+  return <Modal titleId="excel-workflow-title" onCancel={onCancel} className="max-w-md bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <header className="flex items-center justify-between px-5 pt-4">
+      <h2 id="excel-workflow-title" className="flex items-center gap-2 font-semibold"><FileSpreadsheet aria-hidden="true" size={19} /> Excel et CSV</h2>
+      <button type="button" aria-label="Fermer" onClick={onCancel} className="rounded-lg p-2 hover:bg-zinc-500/10"><X size={18}/></button>
     </header>
-    <div className="space-y-4 overflow-auto px-5 py-4 text-sm">
-      <div role="group" aria-label="Utilisation du tableur" className="grid grid-cols-2 gap-2">
-        {([{ value: "create", label: "Créer depuis une liste" }, { value: "update", label: "Actualiser ce document" }] as const).map(({ value, label }) =>
-          <button key={value} type="button" aria-pressed={mode === value} disabled={value === "update" && !nodes.length} onClick={() => onModeChange(value)} className={`rounded-xl border px-3 py-3 text-left text-sm font-semibold disabled:opacity-40 ${mode === value ? "border-primary-600 bg-primary-50 text-primary-800 dark:bg-primary-950 dark:text-primary-200" : "border-zinc-200 dark:border-zinc-700"}`}>{label}</button>)}
+    <div className="space-y-4 overflow-auto p-5 text-sm">
+      <div role="group" aria-label="Action" className="grid grid-cols-2 border-b border-zinc-500/20">
+        {(["create", "update"] as const).map(value =>
+          <button key={value} type="button" aria-pressed={mode === value} disabled={value === "update" && !nodes.length} onClick={() => onModeChange(value)}
+            className="min-h-10 border-b-2 border-transparent text-sm font-medium aria-pressed:border-primary-600 aria-pressed:text-primary-700 disabled:opacity-40 dark:aria-pressed:text-primary-300">
+            {value === "update" ? "Mettre à jour" : "Créer une liste"}
+          </button>)}
       </div>
-      {mode === "update" ? <>
-        <p>Le plus simple : téléchargez cet annuaire, modifiez-le dans Excel, puis sélectionnez le fichier modifié ici.</p>
-        <button type="button" onClick={() => downloadPeopleCsv(nodes, edges, title)} className="flex min-h-10 items-center gap-2 rounded-lg border border-primary-300 px-3 py-2 font-semibold text-primary-800 dark:border-primary-700 dark:text-primary-200"><Download className="size-4" /> Télécharger mon annuaire (.csv)</button>
-        <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">Conservez les colonnes « Identifiant » et « Identifiant responsable » : elles permettent de reconnaître chaque fiche, même sans e-mail ou après duplication de page. Pour ajouter une personne, laissez son identifiant vide. Pour changer un responsable, modifiez son identifiant ; le nom sert de repère.</p>
-        <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">Vous avez déjà un autre fichier ? Il est accepté aussi. Sans identifiant, un e-mail unique est nécessaire. Les cas ambigus sont signalés, jamais fusionnés automatiquement.</p>
-      </> : <>
-        <p>Utilisez votre liste ou partez de notre exemple : une personne par ligne, avec une colonne « Nom ». Les autres colonnes sont facultatives.</p>
-        <button type="button" onClick={downloadPeopleTemplate} className="flex min-h-10 items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 font-semibold dark:border-zinc-700"><Download className="size-4" /> Télécharger un modèle (.csv)</button>
-        <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">La création remplace le document ouvert après vérification. Enregistrez-le d’abord si vous souhaitez le conserver.</p>
-      </>}
-      <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">Le CSV s’ouvre dans Excel. Au retour, choisissez un fichier .xlsx ou .csv. Vous pourrez régler les colonnes et vérifier le résultat avant toute modification.</p>
-      <p className="text-xs text-zinc-600 dark:text-zinc-400">Lecture locale, sans envoi du fichier. Aucun classeur n’est surveillé automatiquement. Le fichier .orgchart.json reste votre sauvegarde complète.</p>
+      <button type="button" onClick={updating ? () => downloadPeopleCsv(nodes, edges, title) : downloadPeopleTemplate}
+        className="flex min-h-10 w-full items-center gap-2 text-left font-semibold text-primary-800 hover:underline dark:text-primary-200">
+        <Download size={17} /> {updating ? "Télécharger l’annuaire" : "Télécharger un modèle"} <span className="ml-auto text-xs font-normal">CSV</span>
+      </button>
+      {!updating && nodes.length > 0 && <p className="text-xs text-amber-800 dark:text-amber-300">Après validation, cette liste remplacera l’organigramme ouvert. Enregistrez-le avant de continuer.</p>}
+      <button type="button" onClick={onChooseFile} className="min-h-11 w-full rounded-lg bg-primary-700 px-4 font-semibold text-white hover:bg-primary-800">Choisir un fichier Excel ou CSV</button>
+      <details className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
+        <summary className="cursor-pointer font-medium">Comment préparer le fichier ?</summary>
+        <p className="mt-2">Une ligne par personne, avec un nom. Vérifiez les colonnes avant de valider. Le fichier reste sur cet appareil.</p>
+        {updating && <p>Gardez les identifiants existants. Laissez celui des nouveaux membres vide. Pour changer de responsable, indiquez son identifiant. Sans identifiant, utilisez un e-mail unique.</p>}
+      </details>
     </div>
-    <footer className="flex flex-wrap justify-end gap-2 border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">
-      <button type="button" onClick={onCancel} className="min-h-10 rounded-lg px-3 text-sm">Annuler</button>
-      <button type="button" onClick={onChooseFile} className="min-h-10 rounded-lg bg-primary-700 px-4 text-sm font-semibold text-white">{mode === "update" ? "Choisir le fichier à actualiser" : "Choisir une liste"}</button>
-    </footer>
   </Modal>;
 }

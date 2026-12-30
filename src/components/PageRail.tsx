@@ -194,17 +194,34 @@ export function PageRail({ themeMode = "light", onClose, onConfigure }: PageRail
               const menuOpen = frame.id === openMenuId;
               const marker = frame.color ?? (dark ? "#71717A" : "#A1A1AA");
               return (
-                <div key={frame.id} className={`group relative flex min-h-10 items-center gap-2 rounded-lg border px-2 py-1 transition-colors ${isSelected ? dark ? "border-primary-400 bg-primary-950/60" : "border-primary-700 bg-primary-50" : dark ? "border-transparent hover:bg-zinc-900" : "border-transparent hover:bg-zinc-100/80"}`}>
-                  <button type="button" onClick={() => jumpTo(frame.id)} onDoubleClick={() => { setDraft(frame.name); setRenamingId(frame.id); }} aria-current={isSelected ? "page" : undefined} title={`Aller à « ${frame.name} »`} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white/60 dark:ring-zinc-950" style={{ backgroundColor: marker }} aria-hidden="true" />
-                    {renamingId === frame.id ? (
-                      <input autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={() => commitRename(frame.id)} onKeyDown={(event) => { if (event.key === "Enter") commitRename(frame.id); else if (event.key === "Escape") setRenamingId(null); }} onClick={(event) => event.stopPropagation()} aria-label="Nom de la page" className={`min-w-0 flex-1 rounded border bg-transparent px-1 py-0.5 text-xs font-semibold outline-none ${dark ? "border-primary-400 text-zinc-100" : "border-primary-500 text-zinc-800"}`} />
-                    ) : <span className={`truncate text-xs font-semibold ${dark ? "text-zinc-200" : "text-zinc-700"}`}>{frame.name}</span>}
-                  </button>
+                <div key={frame.id} className={`group relative flex min-h-10 items-center gap-2 rounded-md border px-2 py-1 transition-colors ${isSelected ? dark ? "border-transparent bg-primary-950/60" : "border-transparent bg-primary-50" : dark ? "border-transparent hover:bg-zinc-900" : "border-transparent hover:bg-zinc-100/80"}`}>
+                  <span className="h-5 w-1 shrink-0 rounded-full" style={{ backgroundColor: marker }} aria-hidden="true" />
+                  {renamingId === frame.id ? (
+                    <input autoFocus value={draft} onFocus={e => e.currentTarget.select()}
+                      onChange={event => setDraft(event.target.value)}
+                      onBlur={() => commitRename(frame.id)}
+                      onKeyDown={event => {
+                        if (event.nativeEvent.isComposing) return;
+                        if (event.key === "Enter") event.currentTarget.blur();
+                        if (event.key === "Escape") {
+                          event.stopPropagation();
+                          setRenamingId(null);
+                        }
+                      }}
+                      aria-label="Nom de la page" className="min-w-0 flex-1 rounded border border-primary-500 bg-transparent px-1 py-1 text-xs font-semibold" />
+                  ) : (
+                    <button type="button" onClick={() => jumpTo(frame.id)}
+                      onDoubleClick={() => { setDraft(frame.name); setRenamingId(frame.id); }}
+                      aria-current={isSelected ? "page" : undefined} title={`Aller à « ${frame.name} »`}
+                      className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left">
+                      <span className="text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">{index + 1}</span>
+                      <span className="truncate text-xs font-semibold">{frame.name}</span>
+                    </button>
+                  )}
                   {isSelected && onConfigure && (
                     <button type="button" aria-label="Régler le format de la page" className={`${iconButton} min-h-9 px-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200`} onClick={onConfigure}>Format</button>
                   )}
-                  <button type="button" onClick={() => setOpenMenuId(menuOpen ? null : frame.id)} aria-expanded={menuOpen} aria-label={`Actions de la page ${frame.name}`} title="Actions de la page" className={`${iconButton} ${menuOpen || isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><MoreHorizontal className="h-4 w-4" /></button>
+                  <button type="button" onClick={() => setOpenMenuId(menuOpen ? null : frame.id)} aria-expanded={menuOpen} aria-label={`Actions de la page ${frame.name}`} title="Actions de la page" className={`${iconButton} ${menuOpen || isSelected ? "opacity-100" : "opacity-70 group-hover:opacity-100 focus:opacity-100"}`}><MoreHorizontal className="h-4 w-4" /></button>
                   {menuOpen && (
                     <div role="menu" className={`absolute right-1 top-10 z-30 w-52 rounded-xl border p-1.5 shadow-xl ${menuSurface}`}>
                       <button type="button" role="menuitem" onClick={() => { setDraft(frame.name); setRenamingId(frame.id); setOpenMenuId(null); }} className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium ${dark ? "hover:bg-zinc-800" : "hover:bg-zinc-100"}`}><Pencil className="h-3.5 w-3.5" />Renommer</button>

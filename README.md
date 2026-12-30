@@ -24,6 +24,10 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 
 ## Fonctionnalités
 
+- **Modifier une carte** en double-cliquant sur son nom ou son poste. Passez au champ suivant avec Tab. Entrée ou un clic à l’extérieur valide la fiche en une seule opération. Échap annule la saisie.
+- **Ranger une équipe** en sélectionnant son responsable puis « Ranger la branche » dans le panneau de propriétés. Le responsable reste en place. Dépliez d’abord toute l’équipe. Le rangement est annulable et ne déplace aucune autre équipe.
+- **Vérifier le tableur** avant l’import. Les lignes sans nom, les adresses suspectes et les doublons d’adresse ou d’identifiant apparaissent au-dessus de « Correspondance des colonnes ». Dépliez cette rubrique pour corriger les associations.
+
 - **Partage en direct** : lien sans compte, pseudonyme, participants visibles, curseurs et sélections colorés, fusion des modifications et reprise locale de session. Les cinq derniers liens restent accessibles pendant 30 jours sur l’appareil utilisé et peuvent être oubliés individuellement. Les conflits de hiérarchie sont réparés automatiquement : parent unique, anti-cycle et liens fonctionnels conservés.
 - **Édition** : ajout / duplication / suppression de membres, rattachement par glisser-déposer des liens (anti-cycle, un seul responsable par personne), photos et fiches détaillées (poste, pôle, e-mail), sélection multiple.
 - **Édition rapide au canvas** : sélectionner une carte ou un groupe affiche sa bulle de couleur, duplication, alignement et répartition ; sélectionner un lien affiche directement son type hiérarchique/fonctionnel et le retour au tracé automatique. Le **clic droit** conserve les actions complémentaires ; **tirer la poignée d'une carte dans le vide** crée un subordonné à cet endroit ; **Tab** ajoute un subordonné et **Entrée** un collègue au membre sélectionné (façon Miro/FigJam).
@@ -54,6 +58,8 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 
 ### Raccourcis clavier
 
+Dans les menus de la barre supérieure, utilisez ↑ et ↓ pour parcourir les commandes disponibles, Début et Fin pour aller aux extrémités, puis Entrée pour choisir. Dans la recherche de l’annuaire, Échap efface le texte sans retirer les filtres d’entité ou de page.
+
 | Raccourci | Action |
 |---|---|
 | `Ctrl/Cmd + S` | Enregistrer |
@@ -61,6 +67,8 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 | `Ctrl/Cmd + Z` / `Ctrl/Cmd + Shift + Z` | Annuler / Rétablir |
 | `Ctrl/Cmd + D` (membre sélectionné) | Dupliquer la carte |
 | `Tab` / `Entrée` (membre sélectionné) | Ajouter un subordonné / un collègue |
+| `F2` (un membre sélectionné sur le canevas) | Modifier le nom et le poste |
+| `Échap` (menu Outils ouvert) | Fermer le menu et conserver la vue en cours |
 | `Suppr` / `Retour arrière` | Supprimer la sélection |
 | `Flèches` (`Shift` = pas large) | Déplacer la sélection en une étape annulable |
 | `Échap` | Fermer l’aperçu ou les réglages d’export, ou quitter le mode présentation |

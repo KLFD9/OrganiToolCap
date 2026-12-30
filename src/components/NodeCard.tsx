@@ -1,6 +1,7 @@
 import { qualificationTint } from "../lib/qualificationTint";
 import { localImageSource } from "../lib/localImage";
-import { memo } from "react";
+import { useCollaboration } from "../collaboration/CollaborationContext";
+import { memo, useRef, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { resolveDisplay, type OrgNode, type OrgTheme } from "../types/orgchart";
 import { DYNAMIC_CONTACT_MARGIN, DYNAMIC_CONTACT_PADDING, DYNAMIC_DEPARTMENT_INSET, DYNAMIC_DEPARTMENT_WIDTH, cardName, cardQualifications, cardSubtitle, computeNodeHeight, computeNodeStyle, getContrastColor, computeNodeWidth, formatPhoneNumber } from "../lib/nodeStyle";
@@ -69,6 +70,7 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
     outOfPage = false,
     inheritedAccentColor,
   } = data;
+  const [editing, setEditing] = useState(false);
   const toggleCollapsed = useOrgChartStore((s) => s.toggleCollapsed);
   const style = computeNodeStyle(theme, level, {
     ...orgNode.styleOverride,
@@ -235,7 +237,21 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
             </div>
           ))}
 
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1"
+          title="Modifier le nom et le poste · Double-clic ou F2"
+          onDoubleClick={(event) => {
+            if (event.target instanceof Element && !event.target.closest("[data-presentation], form")) {
+              event.stopPropagation();
+              setEditing(true);
+            }
+          }}>
+          {selected && !editing && <button type="button" className="sr-only nodrag" tabIndex={-1}
+            data-edit-card={orgNode.id} aria-keyshortcuts="F2"
+            onClick={event => {
+              event.stopPropagation();
+              if (!event.currentTarget.closest("[data-presentation]")) setEditing(true);
+            }}>Modifier le nom et le poste</button>}
+          {editing && <QuickEdit node={orgNode} close={() => setEditing(false)} />}
           <div className="text-xs font-extrabold leading-normal break-words" style={{ color: style.textColor }}>
             {cardName(orgNode)}
           </div>
@@ -325,3 +341,48 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
 }
 
 export const NodeCard = memo(NodeCardImpl);
+
+function QuickEdit({ node, close }: { node: OrgNode; close: () => void }) {
+  const [initial] = useState(node.data);
+  const finished = useRef(false);
+  const { updateEditingNode } = useCollaboration();
+  const split = initial.givenName !== undefined || initial.familyName !== undefined;
+  function finish(form: HTMLFormElement, save: boolean, restoreFocus = false) {
+    if (finished.current) return;
+    finished.current = true;
+    if (save) {
+      const fields = new FormData(form);
+      const read = (key: string) => String(fields.get(key) ?? "").trim();
+      const givenName = read("givenName"), familyName = read("familyName");
+      const name = split ? [givenName, familyName].filter(Boolean).join(" ") : read("name");
+      const changed = split
+        ? givenName !== (initial.givenName ?? "").trim() || familyName !== (initial.familyName ?? "").trim()
+        : name !== initial.name.trim();
+      const patch: Partial<OrgNode["data"]> = {};
+      if (changed && name) Object.assign(patch, split ? { name, givenName, familyName } : { name });
+      if (read("role") !== (initial.role ?? "").trim()) patch.role = read("role");
+      if (Object.keys(patch).length) useOrgChartStore.getState().updateNodeData(node.id, patch);
+    }
+    updateEditingNode(null);
+    close();
+    if (restoreFocus) form.closest<HTMLElement>(".react-flow__node")?.focus();
+  }
+  const field = (key: "givenName" | "familyName" | "name" | "role", label: string, focus = false) =>
+    <input name={key} aria-label={label} placeholder={label} defaultValue={initial[key]} autoFocus={focus}
+      onFocus={e => { e.target.select(); updateEditingNode(node.id); }}
+      className="min-w-0 w-full rounded border border-zinc-300 px-1.5 py-1 text-xs text-zinc-900 focus:outline-2 focus:outline-primary-600" />;
+  return <form className="nodrag nopan nowheel absolute inset-x-1 top-1 z-30 grid gap-1 rounded-lg bg-white p-1.5 shadow-lg"
+    onSubmit={e => { e.preventDefault(); finish(e.currentTarget, true, true); }}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) finish(e.currentTarget, true); }}
+    onKeyDown={e => {
+      e.stopPropagation();
+      if (e.nativeEvent.isComposing) return;
+      if (e.key === "Escape" || e.key === "Enter") {
+        e.preventDefault();
+        finish(e.currentTarget, e.key === "Enter", true);
+      }
+    }}>
+    <div className="flex gap-1">{split ? <>{field("givenName", "Prénom", true)}{field("familyName", "Nom")}</> : field("name", "Nom complet", true)}</div>
+    {field("role", "Poste")}
+  </form>;
+}
