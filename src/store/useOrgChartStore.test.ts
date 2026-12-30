@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useOrgChartStore } from "./useOrgChartStore";
 import { createBlankChart, createEmptyChart } from "../templates/blank";
-import { frameRectPx } from "../lib/frames";
+import { computeFrameMembership, frameRectPx } from "../lib/frames";
 import { CARD_HEIGHT, CARD_WIDTH } from "../lib/compactLayout";
 import { computeNodeHeight } from "../lib/nodeStyle";
 import { resolveDisplay } from "../types/orgchart";
@@ -63,6 +63,48 @@ describe("useOrgChartStore", () => {
     store.applyCollaborativeFile({ ...snapshot.file, meta: { ...snapshot.file.meta, title: "Mise à jour distante" } });
     expect(store.markSaved(undefined, snapshot)).toBe(false);
     expect(useOrgChartStore.getState().isDirty).toBe(true);
+  });
+
+  it("applique un lot de fiches en une fois et refuse un aperçu périmé", () => {
+    const snapshot = useOrgChartStore.getState();
+    const nodes = snapshot.nodes.map((node) => ({ ...node, data: { ...node.data, name: "Camille" } }));
+    expect(snapshot.applyPeopleChanges(snapshot, { nodes, edges: snapshot.edges })).toBe(true);
+    expect(useOrgChartStore.getState().nodes[0].data.name).toBe("Camille");
+    expect(snapshot.applyPeopleChanges(snapshot, { nodes: snapshot.nodes, edges: snapshot.edges })).toBe(false);
+    snapshot.undo();
+    expect(useOrgChartStore.getState().nodes).toBe(snapshot.nodes);
+  });
+
+  it("préserve les modifications réalisées pendant un enregistrement", () => {
+    const snapshot = useOrgChartStore.getState();
+    snapshot.setTitle("Titre modifié pendant l’enregistrement");
+    snapshot.markSaved(undefined, snapshot);
+    expect(useOrgChartStore.getState().isDirty).toBe(true);
+
+    const current = useOrgChartStore.getState();
+    current.markSaved(undefined, current);
+    expect(useOrgChartStore.getState().isDirty).toBe(false);
+  });
+
+  it("ignore un placement ELK commencé avant l’ouverture d’un autre document", async () => {
+    const store = useOrgChartStore.getState();
+    const layout = store.applyAutoLayout();
+    store.loadFile(createEmptyChart("blank"));
+
+    await layout;
+    expect(useOrgChartStore.getState().nodes).toEqual([]);
+    expect(useOrgChartStore.getState().isDirty).toBe(false);
+    expect(useOrgChartStore.getState().past).toEqual([]);
+  });
+
+  it("ne recrée pas une branche dans le document ouvert pendant le calcul", async () => {
+    const store = useOrgChartStore.getState();
+    const layout = store.addFrameForBranch(store.nodes[0].id);
+    store.loadFile(createEmptyChart("blank"));
+
+    expect(await layout).toBeUndefined();
+    expect(useOrgChartStore.getState().nodes).toEqual([]);
+    expect(useOrgChartStore.getState().frames).toHaveLength(1);
   });
 
   it("addNode attaches a child to its parent and selects it", () => {
@@ -163,6 +205,29 @@ describe("useOrgChartStore", () => {
     expect(edgesToA[0].source).toBe(bId);
   });
 
+  it("deleteEdge retire immédiatement le bon lien, sans perdre la possibilité d’annuler", () => {
+    const { addNode, deleteEdge, undo } = useOrgChartStore.getState();
+    const rootId = useOrgChartStore.getState().nodes[0].id;
+    addNode(rootId);
+    const edge = useOrgChartStore.getState().edges[0];
+
+    deleteEdge(edge.id);
+    expect(useOrgChartStore.getState().edges).toEqual([]);
+
+    undo();
+    expect(useOrgChartStore.getState().edges).toContainEqual(edge);
+  });
+
+  it("deleteEdge ignore un identifiant absent sans créer d’historique fantôme", () => {
+    const before = useOrgChartStore.getState();
+
+    useOrgChartStore.getState().deleteEdge("edge-inconnu");
+
+    const after = useOrgChartStore.getState();
+    expect(after.edges).toBe(before.edges);
+    expect(after.past).toBe(before.past);
+  });
+
   it("addDottedEdge autorise plusieurs rattachements fonctionnels sans toucher au parent", () => {
     const { addNode, addDottedEdge } = useOrgChartStore.getState();
     const rootId = useOrgChartStore.getState().nodes[0].id;
@@ -252,6 +317,21 @@ describe("useOrgChartStore", () => {
     expect(useOrgChartStore.getState().edges[0].routing).toBeUndefined();
     useOrgChartStore.getState().undo();
     expect(useOrgChartStore.getState().edges[0].routing).toEqual({ axis: "y", value: 180 });
+  });
+
+  it("mémorise les accroches manuelles d'un lien avec undo", () => {
+    const edgeId = useOrgChartStore.getState().edges[0]?.id;
+    if (!edgeId) {
+      useOrgChartStore.getState().addNode(useOrgChartStore.getState().nodes[0].id);
+    }
+    const id = useOrgChartStore.getState().edges[0].id;
+    useOrgChartStore.getState().setEdgeAnchors(id, {
+      source: { side: "bottom", offset: 0.5 },
+      target: { side: "top", offset: 0.2 },
+    });
+    expect(useOrgChartStore.getState().edges[0].anchors?.source).toEqual({ side: "bottom", offset: 0.5 });
+    useOrgChartStore.getState().undo();
+    expect(useOrgChartStore.getState().edges[0].anchors).toBeUndefined();
   });
 
   it("setManager remplace le responsable, le retire, et refuse les cycles", () => {
@@ -651,6 +731,104 @@ describe("useOrgChartStore — frames multi-pages", () => {
     expect(useOrgChartStore.getState().frames[0].chromeLayout?.title).toBeUndefined();
   });
 
+  it("conserve le repère couleur facultatif d'une page dans le fichier et sa copie", () => {
+    const frameId = useOrgChartStore.getState().addFrame();
+
+    useOrgChartStore.getState().updateFrame(frameId, { color: "#2563EB" });
+    expect(useOrgChartStore.getState().toFile().frames?.[0].color).toBe("#2563EB");
+
+    const copyId = useOrgChartStore.getState().duplicateFrame(frameId)!;
+    expect(useOrgChartStore.getState().frames.find((frame) => frame.id === copyId)?.color).toBe("#2563EB");
+  });
+
+  it("conserve les éléments libres propres à une page, y compris après duplication", () => {
+    const frameId = useOrgChartStore.getState().addFrame();
+    const elementId = useOrgChartStore.getState().addFrameElement(frameId, {
+      type: "text",
+      value: "Direction France",
+      x: 12,
+      y: 20,
+      width: 80,
+      height: 14,
+      fontSize: 12,
+    });
+    expect(elementId).toBeDefined();
+    useOrgChartStore.getState().updateFrameElement(frameId, elementId!, { value: "Direction Europe" });
+    expect(useOrgChartStore.getState().toFile().frames?.[0].elements?.[0]).toMatchObject({
+      type: "text",
+      value: "Direction Europe",
+    });
+
+    const copyId = useOrgChartStore.getState().duplicateFrame(frameId)!;
+    const copy = useOrgChartStore.getState().frames.find((frame) => frame.id === copyId)!;
+    expect(copy.elements?.[0]).toMatchObject({ value: "Direction Europe" });
+    expect(copy.elements?.[0].id).not.toBe(elementId);
+
+    useOrgChartStore.getState().deleteFrameElement(frameId, elementId!);
+    expect(useOrgChartStore.getState().frames.find((frame) => frame.id === frameId)?.elements).toEqual([]);
+  });
+
+  it("déplace et redimensionne un élément libre sans toucher aux cartes de la page", () => {
+    const frameId = useOrgChartStore.getState().addFrame();
+    const elementId = useOrgChartStore.getState().addFrameElement(frameId, {
+      type: "text", value: "Note", x: 8, y: 10, width: 40, height: 12, fontSize: 10,
+    })!;
+    const beforeNodes = useOrgChartStore.getState().nodes.map((node) => ({ id: node.id, position: node.position }));
+
+    useOrgChartStore.getState().updateFrameElement(frameId, elementId, {
+      x: 44, y: 18, width: 72, height: 20, fontSize: 16,
+    });
+
+    expect(useOrgChartStore.getState().frames[0].elements?.[0]).toMatchObject({
+      x: 44, y: 18, width: 72, height: 20, fontSize: 16,
+    });
+    expect(useOrgChartStore.getState().nodes.map((node) => ({ id: node.id, position: node.position }))).toEqual(beforeNodes);
+  });
+
+  it("génère uniquement les directions choisies et annule la création en une étape", async () => {
+    const { addNode, prepareDirectionPages } = useOrgChartStore.getState();
+    const root = useOrgChartStore.getState().nodes[0].id;
+    const makeTeam = () => {
+      addNode(root);
+      const lead = useOrgChartStore.getState().selectedNodeIds[0];
+      addNode(lead);
+      return lead;
+    };
+    const a = makeTeam();
+    const b = makeTeam();
+    const before = useOrgChartStore.getState().toFile();
+    const preview = await prepareDirectionPages([a, b]);
+    expect(preview.teams.map(({ id, count, fits }) => ({ id, count, fits }))).toEqual([
+      { id: a, count: 2, fits: true }, { id: b, count: 2, fits: true },
+    ]);
+    expect(useOrgChartStore.getState().toFile()).toEqual(before);
+
+    const ids = preview.apply([b]);
+    expect(ids).toHaveLength(1);
+    const after = useOrgChartStore.getState();
+    expect(after.nodes.slice(0, before.nodes.length)).toEqual(before.nodes);
+    expect(computeFrameMembership(after.frames, after.nodes).byFrame.get(ids![0])).toHaveLength(2);
+    after.undo();
+    expect(useOrgChartStore.getState().toFile()).toEqual(before);
+  });
+
+  it("refuse un aperçu si le document a changé et garde la vue d’équipe hors fichier", async () => {
+    const state = useOrgChartStore.getState();
+    const root = state.nodes[0].id;
+    state.addNode(root);
+    const before = state.toFile();
+    state.setTeamView(root);
+    expect(useOrgChartStore.getState().teamViewRootId).toBe(root);
+    expect(state.toFile()).toEqual(before);
+    state.setTeamView(null);
+    expect(useOrgChartStore.getState().teamViewRootId).toBeNull();
+
+    const preview = await state.prepareDirectionPages([root]);
+    state.setTitle("Modifié entre temps");
+    expect(preview.apply([root])).toBeNull();
+    expect(state.toFile().frames).toEqual(before.frames);
+  });
+
   it("addFrameForBranch copie le sous-arbre dans une nouvelle page rangée", async () => {
     const { addNode } = useOrgChartStore.getState();
     const rootId = useOrgChartStore.getState().nodes[0].id;
@@ -667,7 +845,6 @@ describe("useOrgChartStore — frames multi-pages", () => {
     expect(state.nodes).toHaveLength(5);
     expect(state.edges).toHaveLength(3);
     // Les copies sont posées dans la feuille (appartenance géométrique)
-    const { computeFrameMembership } = await import("../lib/frames");
     const membership = computeFrameMembership(state.frames, state.nodes);
     expect(membership.byFrame.get(frame.id)).toHaveLength(2);
   });

@@ -1,4 +1,4 @@
-import { isHierarchyEdge, type OrgEdge } from "../types/orgchart";
+import { isHierarchyEdge, type OrgEdge, type OrgNode } from "../types/orgchart";
 
 /**
  * Utilitaires de parcours de la hiérarchie. Seuls les liens hiérarchiques
@@ -74,6 +74,41 @@ export function computeHiddenNodeIds(collapsedIds: Iterable<string>, edges: OrgE
     }
   }
   return hidden;
+}
+
+/** Cartes exclues par la vue temporaire d’une équipe. */
+export function computeHiddenTeamNodeIds(nodes: OrgNode[], edges: OrgEdge[], rootId: string | null): Set<string> {
+  if (!rootId || !nodes.some((node) => node.id === rootId)) return new Set();
+  const members = computeDescendants(edges, rootId);
+  members.add(rootId);
+  return new Set(nodes.filter((node) => !members.has(node.id)).map((node) => node.id));
+}
+
+/** Visibilité commune au canevas et à ses exports. */
+export function computeCanvasHiddenNodeIds(
+  nodes: OrgNode[],
+  edges: OrgEdge[],
+  collapsedIds: string[],
+  teamRootId: string | null
+): Set<string> {
+  const excluded = computeHiddenTeamNodeIds(nodes, edges, teamRootId);
+  const hidden = computeHiddenNodeIds(collapsedIds.filter((id) => id !== teamRootId && !excluded.has(id)), edges);
+  for (const id of excluded) hidden.add(id);
+  return hidden;
+}
+
+/** Un arbre unique expose ses équipes de premier niveau. Une forêt expose ses responsables racines. */
+export function directionRoots(nodes: OrgNode[], edges: OrgEdge[]): OrgNode[] {
+  const ids = new Set(nodes.map((node) => node.id));
+  const hierarchy = edges.filter((edge) => isHierarchyEdge(edge) && ids.has(edge.source) && ids.has(edge.target));
+  const children = buildChildrenMap(hierarchy);
+  const hasParent = new Set(hierarchy.map((edge) => edge.target));
+  const roots = nodes.filter((node) => !hasParent.has(node.id) && children.has(node.id));
+  if (roots.length !== 1) return roots;
+
+  const directs = new Set(children.get(roots[0].id));
+  const teamLeads = nodes.filter((node) => directs.has(node.id) && children.has(node.id));
+  return teamLeads.length ? teamLeads : roots;
 }
 
 /**

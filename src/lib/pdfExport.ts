@@ -1,8 +1,9 @@
+import { localImageSource } from "./localImage";
 import type { jsPDF } from "jspdf";
 import { getNodesBounds, getViewportForBounds, type Node } from "@xyflow/react";
 import { chromeFontStyle, resolveChromeElement, resolveChromeTextStyle, textHeightMm } from "./chromeLayout";
-import type { ChromeElement, ChromeLayout, OrgEdge, OrgNode, OrgTheme } from "../types/orgchart";
-import type { PageSetup } from "./readability";
+import type { ChromeElement, ChromeLayout, OrgEdge, OrgNode, OrgTheme, PageElement } from "../types/orgchart";
+import { PT_PER_MM, type PageSetup } from "./readability";
 
 // html-to-image et jspdf ne servent qu'à l'export : chargés à la demande
 // pour alléger le bundle initial.
@@ -27,6 +28,8 @@ export interface PdfExportOptions {
   multiPage?: boolean;
   /** Positions/tailles personnalisées de l'en-tête et du pied de page (WYSIWYG canvas ↔ export). */
   chromeLayout?: ChromeLayout;
+  /** Éléments libres propres à une page explicite. */
+  pageElements?: PageElement[];
 }
 
 const PNG_DPI_SCALE = 2.5;
@@ -230,6 +233,22 @@ export interface PdfConnectorOverlay {
   theme: OrgTheme;
 }
 
+interface CaptureScope {
+  edgeIds?: string[];
+}
+
+export function filterFlowCapture(nodes: Node[], edgeIds: string[]): (element: HTMLElement) => boolean {
+  const allowedNodes = new Set(nodes.map((node) => node.id));
+  const allowedEdges = new Set(edgeIds);
+  return (element) => {
+    const id = element.getAttribute?.("data-id");
+    if (!id) return true;
+    if (element.classList.contains("react-flow__node")) return allowedNodes.has(id);
+    if (element.classList.contains("react-flow__edge")) return allowedEdges.has(id);
+    return true;
+  };
+}
+
 /**
  * Recadre temporairement le viewport React Flow pour que tous les nœuds tiennent dans la
  * capture, attend le chargement des polices/images, rasterise, puis restaure l'état d'origine.
@@ -239,7 +258,7 @@ export async function captureFlow(
   nodes: Node[],
   type: "svg" | "png" | "jpeg",
   desiredRatio: number,
-  capture?: { transparent?: boolean; hideEdges?: boolean }
+  capture?: CaptureScope & { transparent?: boolean; hideEdges?: boolean }
 ): Promise<CaptureResult> {
   const bounds = getNodesBounds(nodes);
   const width = Math.max(1, Math.ceil(bounds.width * (1 + CONTENT_PADDING_RATIO * 2)));
@@ -287,6 +306,7 @@ export async function captureFlow(
       // frame multipliait les lectures et l'encodage des polices/logos.
       cacheBust: false,
       fontEmbedCSS,
+      filter: capture?.edgeIds ? filterFlowCapture(nodes, capture.edgeIds) : undefined,
     };
 
     const { toSvg, toPng, toJpeg } = await loadHtmlToImage();
@@ -324,7 +344,8 @@ export async function captureFlow(
 export async function captureFlowRegion(
   viewportEl: HTMLElement,
   region: { x: number; y: number; width: number; height: number },
-  desiredRatio: number
+  desiredRatio: number,
+  filter?: (element: HTMLElement) => boolean
 ): Promise<CaptureResult> {
   const width = Math.max(1, Math.ceil(region.width));
   const height = Math.max(1, Math.ceil(region.height));
@@ -359,6 +380,7 @@ export async function captureFlowRegion(
       height,
       cacheBust: false,
       fontEmbedCSS,
+      filter,
     });
     return {
       dataUrl,
@@ -428,6 +450,7 @@ async function decodeLogoForExport(url: string): Promise<ExportLogo> {
 }
 
 export function loadLogoForExport(url: string): Promise<ExportLogo> {
+  if (!localImageSource(url)) return Promise.reject(new Error("L’image doit être intégrée au document."));
   const cached = logoExportCache.get(url);
   if (cached) return cached;
   const pending = decodeLogoForExport(url).catch((error) => {
@@ -577,6 +600,30 @@ export async function drawPageChrome(
   }
 
   return { topOffset, bottomOffset };
+}
+
+/** Rendu papier des éléments libres d'une frame (textes, logos et photos). */
+export async function drawPageElements(pdf: jsPDF, elements: PageElement[] | undefined): Promise<void> {
+  for (const element of elements ?? []) {
+    if (element.type === "text") {
+      const fontSize = element.fontSize ?? 12;
+      pdf.setFont("helvetica", element.bold ? (element.italic ? "bolditalic" : "bold") : element.italic ? "italic" : "normal");
+      pdf.setFontSize(fontSize);
+      pdf.setTextColor(element.color ?? "#27272A");
+      const lineHeight = (fontSize / PT_PER_MM) * 1.2;
+      element.value.split("\n").forEach((line, index) => pdf.text(line, element.x, element.y + lineHeight * (index + 1)));
+      continue;
+    }
+    try {
+      const image = await loadLogoForExport(element.value);
+      const placement = fitContain(image.width, image.height, element.x, element.y, element.width, element.height);
+      pdf.addImage(image.dataUrl, "PNG", placement.x, placement.y, placement.width, placement.height, undefined, "FAST");
+    } catch {
+      // Image locale invalide : conserver les autres éléments et le PDF.
+    }
+  }
+  pdf.setFont("helvetica", "normal");
+  pdf.setTextColor(0);
 }
 
 export function safeFileName(title: string | undefined, suffix = ""): string {
@@ -735,12 +782,14 @@ export interface FrameImagePage {
   logoUrl?: string;
   secondaryLogoUrl?: string;
   chromeLayout?: ChromeLayout;
+  pageElements?: PageElement[];
   /** Absence = cadrage historique ajusté/centré. */
   placement?: PageSetup["placement"];
   /** Rectangle de la feuille dans le canvas, requis pour le placement exact. */
   frameRect?: { x: number; y: number; width: number; height: number };
   /** Nœuds React Flow (cartes membres de la page) à capturer. */
   rfNodes: Node[];
+  edgeIds?: string[];
 }
 
 export type ExportProgressCallback = (currentPage: number, totalPages: number) => void;
@@ -776,21 +825,28 @@ export async function buildFramesPdfImage(
       logoUrl: page.logoUrl ?? common.logoUrl,
       secondaryLogoUrl: page.secondaryLogoUrl ?? common.secondaryLogoUrl,
       chromeLayout: page.chromeLayout,
+      pageElements: page.pageElements,
     };
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
     const label = pages.length > 1 ? `${page.name} · ${i + 1}/${pages.length}` : undefined;
     const { topOffset, bottomOffset } = await drawPageChrome(pdf, options, pageWidth, pageHeight, page.margin, label);
 
-    if (page.rfNodes.length === 0) continue; // page vide : chrome seul
-
-    if (page.placement === "exact" && page.frameRect) {
-      const capture = await captureFlowRegion(viewportEl, page.frameRect, PDF_DPI_SCALE);
-      pdf.addImage(capture.dataUrl, "PNG", 0, 0, pageWidth, pageHeight);
+    if (page.rfNodes.length === 0) {
+      await drawPageElements(pdf, page.pageElements);
       continue;
     }
 
-    const capture = await captureFlow(viewportEl, page.rfNodes, "jpeg", PDF_DPI_SCALE);
+    if (page.placement === "exact" && page.frameRect) {
+      const capture = await captureFlowRegion(viewportEl, page.frameRect, PDF_DPI_SCALE, page.edgeIds ? filterFlowCapture(page.rfNodes, page.edgeIds) : undefined);
+      pdf.addImage(capture.dataUrl, "PNG", 0, 0, pageWidth, pageHeight);
+      // Le dialogue d'export masque temporairement le cadre de page ; les
+      // éléments libres doivent donc être posés ici, comme le chrome PDF.
+      await drawPageElements(pdf, page.pageElements);
+      continue;
+    }
+
+    const capture = await captureFlow(viewportEl, page.rfNodes, "jpeg", PDF_DPI_SCALE, { edgeIds: page.edgeIds });
     const availableWidth = pageWidth - page.margin * 2;
     const availableHeight = pageHeight - topOffset - bottomOffset;
     const placement = fitContain(
@@ -802,6 +858,7 @@ export async function buildFramesPdfImage(
       availableHeight
     );
     pdf.addImage(capture.dataUrl, "JPEG", placement.x, placement.y, placement.width, placement.height);
+    await drawPageElements(pdf, page.pageElements);
   }
 
   return pdf;
@@ -824,7 +881,7 @@ export async function exportFlowToPng(
   viewportEl: HTMLElement,
   nodes: Node[],
   filename = "organigramme.png",
-  options?: { transparent?: boolean; scale?: number }
+  options?: CaptureScope & { transparent?: boolean; scale?: number }
 ): Promise<void> {
   const { dataUrl } = await captureFlow(viewportEl, nodes, "png", options?.scale ?? PNG_DPI_SCALE, options);
   const a = document.createElement("a");
@@ -837,11 +894,11 @@ export async function exportFlowToPng(
  * Copie l'organigramme en PNG dans le presse-papiers (collage direct dans
  * PowerPoint, Teams, un e-mail…). Nécessite un contexte sécurisé (https ou localhost).
  */
-export async function copyFlowToClipboard(viewportEl: HTMLElement, nodes: Node[]): Promise<void> {
+export async function copyFlowToClipboard(viewportEl: HTMLElement, nodes: Node[], options?: CaptureScope): Promise<void> {
   if (!navigator.clipboard || typeof ClipboardItem === "undefined") {
     throw new Error("Le presse-papiers n'est pas disponible dans ce navigateur ou ce contexte.");
   }
-  const { dataUrl } = await captureFlow(viewportEl, nodes, "png", 2);
+  const { dataUrl } = await captureFlow(viewportEl, nodes, "png", 2, options);
   const blob = await (await fetch(dataUrl)).blob();
   await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
 }
@@ -851,7 +908,7 @@ export async function exportFlowToSvg(
   viewportEl: HTMLElement,
   nodes: Node[],
   filename = "organigramme.svg",
-  options?: { transparent?: boolean }
+  options?: CaptureScope & { transparent?: boolean }
 ): Promise<void> {
   const { dataUrl } = await captureFlow(viewportEl, nodes, "svg", 1, options);
   const a = document.createElement("a");

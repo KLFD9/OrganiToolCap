@@ -16,6 +16,7 @@ import {
   type OnSelectionChangeFunc,
   type Node,
   type Edge,
+  type Viewport,
 } from "@xyflow/react";
 import { Eye, EyeOff } from "lucide-react";
 import { useOrgChartStore } from "../store/useOrgChartStore";
@@ -23,7 +24,7 @@ import { isCanvasShortcutTarget } from "../lib/keyboardShortcuts";
 import { computeInheritedAccentColors, computeLevels, computeNodeHeight, computeNodeWidth } from "../lib/nodeStyle";
 import { computeDepartmentGroups, buildGroupTheme } from "../lib/groups";
 import { computeGeometricStackIds, CARD_WIDTH, CARD_HEIGHT } from "../lib/compactLayout";
-import { buildChildrenMap, computeDescendantCounts, computeHiddenNodeIds, wouldCreateHierarchyCycle } from "../lib/hierarchy";
+import { buildChildrenMap, computeCanvasHiddenNodeIds, computeDescendantCounts, wouldCreateHierarchyCycle } from "../lib/hierarchy";
 import { resolveDisplay, isHierarchyEdge, type ChromeElement, type ChromeKey, type ChromeLayout } from "../types/orgchart";
 import {
   computeFrameMembership,
@@ -67,7 +68,7 @@ import { OrgEdge } from "./OrgEdge";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { PageGuide, type PageGuideData } from "./PageGuide";
 import { ChromeElementNode, type ChromeElementData } from "./ChromeElement";
-import { PageFormatSelect } from "./PageFormatSelect";
+import { PageElementNode, type PageElementData } from "./PageElement";
 import { SelectionToolbar } from "./SelectionToolbar";
 import {
   arrangeSelection,
@@ -94,6 +95,7 @@ const nodeTypes = {
   groupBg: GroupBackground,
   pageGuide: PageGuide,
   chromeElement: ChromeElementNode,
+  pageElement: PageElementNode,
 };
 const edgeTypes = { org: OrgEdge };
 
@@ -119,6 +121,7 @@ const pxToMm = (px: number) => px * COMFORT_MM_PER_PX;
  * - feuille d'une page explicite : `frame:<frameId>` (helpers dans lib/frames).
  */
 const CHROME_ID_PREFIX = "chrome:";
+const PAGE_ELEMENT_ID_PREFIX = "page-element:";
 const chromeNodeId = (key: ChromeKey, frameId?: string) =>
   `${CHROME_ID_PREFIX}${frameId ? `${frameId}:` : ""}${key}`;
 const parseChromeNodeId = (id: string): { key: ChromeKey; frameId?: string } | undefined => {
@@ -127,6 +130,12 @@ const parseChromeNodeId = (id: string): { key: ChromeKey; frameId?: string } | u
   const sep = rest.lastIndexOf(":");
   if (sep === -1) return { key: rest as ChromeKey };
   return { key: rest.slice(sep + 1) as ChromeKey, frameId: rest.slice(0, sep) };
+};
+const parsePageElementNodeId = (id: string): { frameId: string; elementId: string } | undefined => {
+  if (!id.startsWith(PAGE_ELEMENT_ID_PREFIX)) return undefined;
+  const rest = id.slice(PAGE_ELEMENT_ID_PREFIX.length);
+  const separator = rest.indexOf(":");
+  return separator > 0 ? { frameId: rest.slice(0, separator), elementId: rest.slice(separator + 1) } : undefined;
 };
 
 // Mesure de la largeur d'un libellé (mm) pour centrer les défauts de chrome —
@@ -193,9 +202,11 @@ function useImageAspects(urls: Array<string | undefined>): Map<string, number> {
 interface CanvasProps {
   themeMode?: "light" | "dark";
   showGroups?: boolean;
+  dockSelection?: boolean;
+  onEditSelection?: (field: "name" | "role") => void;
 }
 
-export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "light", showGroups = false }, ref) => {
+export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "light", showGroups = false, dockSelection = false, onEditSelection }, ref) => {
   const collaboration = useCollaboration();
   const storeNodes = useOrgChartStore((s) => s.nodes);
   const storeEdges = useOrgChartStore((s) => s.edges);
@@ -215,25 +226,33 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
   const deleteEdge = useOrgChartStore((s) => s.deleteEdge);
   const setEdgeKind = useOrgChartStore((s) => s.setEdgeKind);
   const setEdgeRouting = useOrgChartStore((s) => s.setEdgeRouting);
+  const setEdgeAnchors = useOrgChartStore((s) => s.setEdgeAnchors);
   const toggleCollapsed = useOrgChartStore((s) => s.toggleCollapsed);
   const expandAll = useOrgChartStore((s) => s.expandAll);
   const applyAutoLayout = useOrgChartStore((s) => s.applyAutoLayout);
   const setChromeElement = useOrgChartStore((s) => s.setChromeElement);
   const setFrameChromeElement = useOrgChartStore((s) => s.setFrameChromeElement);
-  const setPageSetup = useOrgChartStore((s) => s.setPageSetup);
+  const addFrameElement = useOrgChartStore((s) => s.addFrameElement);
+  const updateFrameElement = useOrgChartStore((s) => s.updateFrameElement);
+  const deleteFrameElement = useOrgChartStore((s) => s.deleteFrameElement);
   const frames = useOrgChartStore((s) => s.frames);
   const selectedFrameId = useOrgChartStore((s) => s.selectedFrameId);
   const selectFrame = useOrgChartStore((s) => s.selectFrame);
   const addFrame = useOrgChartStore((s) => s.addFrame);
   const deleteFrame = useOrgChartStore((s) => s.deleteFrame);
-  const updateFrame = useOrgChartStore((s) => s.updateFrame);
   const duplicateFrame = useOrgChartStore((s) => s.duplicateFrame);
   const moveFrameWithContent = useOrgChartStore((s) => s.moveFrameWithContent);
   const addFrameForBranch = useOrgChartStore((s) => s.addFrameForBranch);
   const arrangeFrame = useOrgChartStore((s) => s.arrangeFrame);
 
-  const { screenToFlowPosition, fitView, fitBounds, getZoom } = useReactFlow();
+  const teamViewRootId = useOrgChartStore((s) => s.teamViewRootId);
+  const setTeamView = useOrgChartStore((s) => s.setTeamView);
+  const { screenToFlowPosition, fitView, fitBounds, getZoom, getViewport, setViewport } = useReactFlow();
+  const [beforeTeamView, setBeforeTeamView] = useState<Viewport | null>(null);
+  const teamRoot = storeNodes.find((node) => node.id === teamViewRootId);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const pageImageInputRef = useRef<HTMLInputElement>(null);
+  const [pendingPageImageFrameId, setPendingPageImageFrameId] = useState<string | null>(null);
   const previousSelectedFrameRef = useRef<string | null>(selectedFrameId);
 
   // Si la page actuellement cadrée disparaît (suppression ou annulation de sa
@@ -292,8 +311,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
 
   // Repli de branches : nœuds masqués et effectifs par responsable
   const hiddenIds = useMemo(
-    () => computeHiddenNodeIds(collapsedNodeIds, storeEdges),
-    [collapsedNodeIds, storeEdges]
+    () => computeCanvasHiddenNodeIds(storeNodes, storeEdges, collapsedNodeIds, teamViewRootId),
+    [storeNodes, collapsedNodeIds, storeEdges, teamViewRootId]
   );
   const childrenMap = useMemo(() => buildChildrenMap(storeEdges), [storeEdges]);
   const descendantCounts = useMemo(() => computeDescendantCounts(storeEdges), [storeEdges]);
@@ -345,13 +364,12 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
     const display = resolveDisplay(theme);
-    const maxRight = visibleNodes.length > 0
-      ? Math.max(...visibleNodes.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)))
-      : minX + CARD_WIDTH;
+    const maxRight = Math.max(...visibleNodes.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)));
+    const maxBottom = Math.max(...visibleNodes.map((n) => n.position.y + computeNodeHeight(n, display)));
     const boundsW = (maxRight - minX) * CAPTURE_MARGIN;
-    const boundsH = (Math.max(...ys) - minY + CARD_HEIGHT) * CAPTURE_MARGIN;
+    const boundsH = (maxBottom - minY) * CAPTURE_MARGIN;
     const centerX = minX + (maxRight - minX) / 2;
-    const centerY = minY + (Math.max(...ys) - minY + CARD_HEIGHT) / 2;
+    const centerY = minY + (maxBottom - minY) / 2;
 
     const px = (mm: number) => mm / COMFORT_MM_PER_PX;
     const width = px(paperMm.width);
@@ -377,8 +395,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           hasHeader: offsets.topOffset > page.margin,
           hasFooter: offsets.bottomOffset > page.margin,
           label: `${FORMAT_LABEL[page.format]} ${ORIENTATION_LABEL[page.orientation]} · le contenu doit tenir dans les pointillés`,
-          fontPt: estimate.fontPt,
-          rating: estimate.rating,
+          readability: estimate,
           dark: themeMode === "dark",
         },
       },
@@ -406,18 +423,17 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       const members = (membership.byFrame.get(frame.id) ?? [])
         .map((id) => nodesById.get(id))
         .filter((n): n is NonNullable<typeof n> => Boolean(n));
-      const xs = members.map((n) => n.position.x);
-      const ys = members.map((n) => n.position.y);
       const display = resolveDisplay(theme);
-      const maxRight = members.length > 0
-        ? Math.max(...members.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)))
-        : 0;
-      const minLeft = members.length > 0 ? Math.min(...xs) : 0;
-      const boundsW = members.length > 0 ? (maxRight - minLeft) * CAPTURE_MARGIN : 1;
-      const boundsH = members.length > 0 ? (Math.max(...ys) - Math.min(...ys) + CARD_HEIGHT) * CAPTURE_MARGIN : 1;
-      const estimate = frame.page.placement === "exact"
-        ? { fontPt: READABLE_PT_GOOD, rating: "good" as const, cardWidthMm: Math.round(CARD_WIDTH * COMFORT_MM_PER_PX) }
-        : estimateReadability(boundsW, boundsH, avail.width, avail.height);
+      let readability: PageGuideData["readability"];
+      if (members.length > 0) {
+        const minLeft = Math.min(...members.map((n) => n.position.x));
+        const minTop = Math.min(...members.map((n) => n.position.y));
+        const maxRight = Math.max(...members.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)));
+        const maxBottom = Math.max(...members.map((n) => n.position.y + computeNodeHeight(n, display)));
+        readability = frame.page.placement === "exact"
+          ? { fontPt: READABLE_PT_GOOD, rating: "good" }
+          : estimateReadability((maxRight - minLeft) * CAPTURE_MARGIN, (maxBottom - minTop) * CAPTURE_MARGIN, avail.width, avail.height);
+      }
 
       return {
         id: frameNodeId(frame.id),
@@ -447,10 +463,10 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           hasHeader: offsets.topOffset > frame.page.margin,
           hasFooter: offsets.bottomOffset > frame.page.margin,
           label: `${FORMAT_LABEL[frame.page.format]} ${ORIENTATION_LABEL[frame.page.orientation]} · ${frame.page.placement === "exact" ? "placements préservés" : "ajusté"}`,
-          fontPt: estimate.fontPt,
-          rating: estimate.rating,
+          readability,
           dark: themeMode === "dark",
           frameName: frame.name,
+          frameColor: frame.color,
           memberCount: members.length,
           isSelected: frame.id === selectedFrameId,
           onSelect: () => selectFrame(frame.id),
@@ -658,6 +674,32 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     setFrameChromeElement,
   ]);
 
+  const pageElementNodes = useMemo<Node<PageElementData>[]>(() => {
+    if (!pageGuideEnabled || !hasFrames) return [];
+    return frames.flatMap((frame) => (frame.elements ?? []).map((element) => ({
+      id: `page-element:${frame.id}:${element.id}`,
+      type: "pageElement" as const,
+      parentId: frameNodeId(frame.id),
+      extent: "parent" as const,
+      position: { x: mmToPx(element.x), y: mmToPx(element.y) },
+      draggable: true,
+      selectable: true,
+      zIndex: 6,
+      style: { width: mmToPx(element.width), height: mmToPx(element.height) },
+      data: {
+        element: { ...element, fontSize: element.fontSize ? mmToPx(element.fontSize * 0.352778) : undefined },
+        dark: themeMode === "dark",
+        onChange: (patch) => updateFrameElement(frame.id, element.id, {
+          ...patch,
+          ...(patch.width !== undefined ? { width: pxToMm(patch.width) } : {}),
+          ...(patch.height !== undefined ? { height: pxToMm(patch.height) } : {}),
+          ...(patch.fontSize !== undefined ? { fontSize: pxToMm(patch.fontSize) / 0.352778 } : {}),
+        }),
+        onDelete: () => deleteFrameElement(frame.id, element.id),
+      },
+    })));
+  }, [pageGuideEnabled, hasFrames, frames, themeMode, updateFrameElement, deleteFrameElement]);
+
   // Zones de regroupement visuel par pôle / département (nœuds visibles uniquement)
   const groupNodes = useMemo<Node<GroupBackgroundData>[]>(() => {
     if (!showGroups) return [];
@@ -695,7 +737,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           level: levels.get(n.id) ?? 0,
           direction: layout.direction,
           targetSide: stackedIds.has(n.id) ? ("left" as const) : undefined,
-          childCount: childrenMap.get(n.id)?.length ?? 0,
+          childCount: n.id === teamViewRootId ? 0 : childrenMap.get(n.id)?.length ?? 0,
           hiddenCount: collapsedNodeIds.includes(n.id) ? descendantCounts.get(n.id) ?? 0 : 0,
           collapsed: collapsedNodeIds.includes(n.id),
           // Estompage lié au cadre de page : la vue « propre » (cadre masqué,
@@ -717,12 +759,13 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       membership,
       pageGuideEnabled,
       inheritedAccentColors,
+      teamViewRootId,
     ]
   );
 
   const initialRfNodes = useMemo<Node[]>(
-    () => [...pageGuideNodes, ...frameGuideNodes, ...chromeElementNodes, ...groupNodes, ...memberRfNodes],
-    [pageGuideNodes, frameGuideNodes, chromeElementNodes, groupNodes, memberRfNodes]
+    () => [...pageGuideNodes, ...frameGuideNodes, ...chromeElementNodes, ...pageElementNodes, ...groupNodes, ...memberRfNodes],
+    [pageGuideNodes, frameGuideNodes, chromeElementNodes, pageElementNodes, groupNodes, memberRfNodes]
   );
 
   // Rectangles des cartes (espace px du canvas) pour le snap géométrique des
@@ -783,6 +826,28 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     const id = selectedMemberIds[0];
     return (descendantCounts.get(id) ?? 0) > 0 ? id : undefined;
   }, [selectedMemberIds, descendantCounts]);
+  const focusTeam = useCallback(() => {
+    if (!selectedBranchRootId) return;
+    if (!teamViewRootId) setBeforeTeamView(getViewport());
+    setTeamView(selectedBranchRootId);
+    const hidden = computeCanvasHiddenNodeIds(storeNodes, storeEdges, collapsedNodeIds, selectedBranchRootId);
+    const members = storeNodes.filter((node) => !hidden.has(node.id));
+    if (!members.length) return;
+    const display = resolveDisplay(theme);
+    const x = Math.min(...members.map((node) => node.position.x));
+    const y = Math.min(...members.map((node) => node.position.y));
+    const right = Math.max(...members.map((node) => node.position.x + computeNodeWidth(node, display.showPhotos)));
+    const bottom = Math.max(...members.map((node) => node.position.y + computeNodeHeight(node, display)));
+    void fitBounds({ x, y, width: right - x, height: bottom - y }, { duration: motionMs(300), padding: 0.23 });
+  }, [selectedBranchRootId, teamViewRootId, getViewport, setTeamView, storeNodes, storeEdges, collapsedNodeIds, theme, fitBounds]);
+
+  const exitTeam = () => {
+    setTeamView(null);
+    const previous = beforeTeamView;
+    setBeforeTeamView(null);
+    if (previous) void setViewport(previous, { duration: motionMs(300) });
+  };
+
   const createBranchPage = useCallback(async () => {
     if (!selectedBranchRootId) return;
     const frameId = await addFrameForBranch(selectedBranchRootId);
@@ -822,7 +887,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         // tracé « en épine » historique : bas du parent → côté gauche.
         // Un corridor manuel prend la main même sur une arête issue de la
         // disposition compacte ; « Réinitialiser » restaure alors l'épine.
-        const spine = !isDotted && stackedIds.has(e.target) && !e.routing;
+        const spine = !isDotted && stackedIds.has(e.target) && !e.routing && !e.anchors;
         const sourceRect = nodeRects.get(e.source);
         const targetRect = nodeRects.get(e.target);
         const obstacles = [...nodeRects.entries()]
@@ -830,7 +895,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           .map(([, rect]) => rect);
         const smartRoute =
           !spine && sourceRect && targetRect
-            ? computeSmartRoute(sourceRect, targetRect, obstacles, e.routing)
+            ? computeSmartRoute(sourceRect, targetRect, obstacles, e.routing, e.anchors)
             : undefined;
         const sides =
           smartRoute
@@ -858,6 +923,10 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
             routing: e.routing?.axis === routeAxis ? e.routing : undefined,
             hasManualRouting: Boolean(e.routing),
             onRoutingChange: (routing: NonNullable<typeof e.routing>) => setEdgeRouting(e.id, routing),
+            sourceRect,
+            targetRect,
+            anchors: e.anchors,
+            onAnchorsChange: (anchors: NonNullable<typeof e.anchors>) => setEdgeAnchors(e.id, anchors),
             hierarchyConversionBlocked,
             hierarchyConversionReplacesManager,
             onKindChange: (kind: "hierarchy" | "dotted") => setEdgeKind(e.id, kind),
@@ -876,7 +945,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           },
         };
       }),
-    [storeEdges, theme.accent, selectedNodeIds, selectedEdgeId, themeMode, stackedIds, hiddenIds, nodeRects, setEdgeKind, setEdgeRouting]
+    [storeEdges, theme.accent, selectedNodeIds, selectedEdgeId, themeMode, stackedIds, hiddenIds, nodeRects, setEdgeKind, setEdgeRouting, setEdgeAnchors]
   );
 
   const [rfNodes, setRfNodes, onNodesChangeBase] = useNodesState(initialRfNodes);
@@ -893,6 +962,45 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     });
   }, [initialRfNodes, setRfNodes]);
   useEffect(() => setRfEdges(initialRfEdges), [initialRfEdges, setRfEdges]);
+
+  /**
+   * Retire un connecteur dans les deux sources d'état qui participent au
+   * rendu. `rfEdges` est une copie de travail React Flow (notamment pendant
+   * le déplacement d'une carte), tandis que le store est la source de vérité
+   * du fichier. Attendre l'effet de synchronisation entre les deux laisse une
+   * fenêtre où React Flow peut conserver un ancien SVG après des suppressions
+   * rapprochées. La mise à jour optimiste ferme cette fenêtre ; l'effet
+   * ci-dessus reste le garde-fou de réconciliation avec le document.
+   */
+  const removeEdge = useCallback(
+    (edgeId: string) => {
+      setRfEdges((current) => current.filter((edge) => edge.id !== edgeId));
+      setSelectedEdgeId((current) => (current === edgeId ? null : current));
+      setMenu((current) => (current?.edgeId === edgeId ? null : current));
+      deleteEdge(edgeId);
+    },
+    [deleteEdge, setRfEdges]
+  );
+
+  // Suppr./Retour arrière suivent le même chemin que le menu contextuel. Le
+  // raccourci est volontairement borné à la zone du canvas : jamais dans une
+  // saisie ou après avoir focalisé la toolbar/une autre vue de l'éditeur.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      const active = document.activeElement as HTMLElement | null;
+      if (isEditable || !active?.closest(".canvas-focus-scope") || !selectedEdgeId) return;
+
+      event.preventDefault();
+      removeEdge(selectedEdgeId);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [removeEdge, selectedEdgeId]);
 
   // Sélection programmatique (annuaire, recherche, menus, ajout de membre) :
   // seule une sélection qui ne PROVIENT PAS du canvas est appliquée côté
@@ -939,7 +1047,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       const positionChanges = changes.filter((c) => c.type === "position" && c.position);
       if (positionChanges.length === 1) {
         const change = positionChanges[0] as { position: { x: number; y: number }; dragging?: boolean; id: string };
-        if (!parseChromeNodeId(change.id) && !frameIdFromNodeId(change.id)) {
+        if (!parseChromeNodeId(change.id) && !parsePageElementNodeId(change.id) && !frameIdFromNodeId(change.id)) {
           const node = storeNodes.find((n) => n.id === change.id);
           const nodeW = node ? computeNodeWidth(node, theme.display?.showPhotos ?? true) : CARD_WIDTH;
           const nodeH = node ? computeNodeHeight(node, resolveDisplay(theme)) : CARD_HEIGHT;
@@ -994,7 +1102,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
                 const obstacles = [...liveRects.entries()]
                   .filter(([id]) => id !== ed.source && id !== ed.target)
                   .map(([, rect]) => rect);
-                const route = computeSmartRoute(sourceRect, targetRect, obstacles, stored?.routing);
+                const route = computeSmartRoute(sourceRect, targetRect, obstacles, stored?.routing, stored?.anchors);
                 const sides = route;
                 const sourceHandle = `s-${sides.sourceSide}`;
                 const targetHandle = `t-${sides.targetSide}`;
@@ -1035,6 +1143,12 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
               if (chromeRef.frameId) setFrameChromeElement(chromeRef.frameId, chromeRef.key, element);
               else setChromeElement(chromeRef.key, element);
             }
+          } else if (parsePageElementNodeId(change.id)) {
+            const pageElementRef = parsePageElementNodeId(change.id)!;
+            updateFrameElement(pageElementRef.frameId, pageElementRef.elementId, {
+              x: pxToMm(change.position.x),
+              y: pxToMm(change.position.y),
+            });
           } else if (frameIdFromNodeId(change.id)) {
             // Feuille de page : commit géré par onNodeDragStop (déplacement
             // solidaire avec les cartes membres), rien à faire ici.
@@ -1051,6 +1165,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       resolvedChrome,
       setChromeElement,
       setFrameChromeElement,
+      updateFrameElement,
       getZoom,
       storeNodes,
       theme,
@@ -1084,7 +1199,6 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         frameDragRef.current = { frameId, startPos: { ...node.position }, memberStarts };
         return;
       }
-
       // Carte membre : prépare les rectangles voisins (écarts, toujours) et
       // les cibles d'aimantation (cartes voisines + marges / bords / axes
       // centraux des pages visibles, seulement si le cadre de page est actif).
@@ -1184,6 +1298,11 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         setMenu({ x: event.clientX, y: event.clientY, frameId });
         return;
       }
+      const chromeRef = parseChromeNodeId(node.id);
+      if (chromeRef?.frameId) {
+        setMenu({ x: event.clientX, y: event.clientY, frameId: chromeRef.frameId });
+        return;
+      }
       if (node.type !== "orgNode") {
         // Éléments d'en-tête/pied, cadre implicite ou fond de groupe : pas un
         // membre — on retombe sur le menu de fond (ajouter un membre ici…),
@@ -1218,13 +1337,27 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     (event: React.MouseEvent | MouseEvent) => {
       event.preventDefault();
       const { clientX, clientY } = event;
+      const flowPos = screenToFlowPosition({ x: clientX, y: clientY });
+      // Le fond de la feuille est transparent aux événements pour préserver
+      // le lasso. On requalifie donc ici explicitement sa bande d'en-tête :
+      // clic droit dans l'identité d'une page = menu de composition de page.
+      const headerFrame = frames.find((frame) => {
+        const rect = frameRectPx(frame);
+        const headerBottom = frame.position.y + mmToPx(frame.page.margin + 24);
+        return flowPos.x >= rect.x && flowPos.x <= rect.x + rect.width && flowPos.y >= rect.y && flowPos.y <= headerBottom;
+      });
+      if (headerFrame) {
+        selectFrame(headerFrame.id);
+        setMenu({ x: clientX, y: clientY, frameId: headerFrame.id, flowPos });
+        return;
+      }
       setMenu({
         x: clientX,
         y: clientY,
-        flowPos: screenToFlowPosition({ x: clientX, y: clientY }),
+        flowPos,
       });
     },
-    [screenToFlowPosition]
+    [screenToFlowPosition, frames, selectFrame]
   );
 
   // Centre une carte sur sa page : la feuille explicite (frame) qui contient
@@ -1296,9 +1429,10 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         },
         {
           label: "Supprimer le lien",
+          hint: "Suppr.",
           danger: true,
           separator: true,
-          onClick: () => deleteEdge(edge.id),
+          onClick: () => removeEdge(edge.id),
         },
       ];
     }
@@ -1310,7 +1444,25 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       const memberCount = membership.byFrame.get(frameId)?.length ?? 0;
       return [
         {
+          label: "Ajouter un texte dans l’en-tête",
+          onClick: () => addFrameElement(frameId, {
+            type: "text",
+            value: "Double-cliquez pour modifier",
+            x: Math.max(frame.page.margin, pxToMm((menu.flowPos?.x ?? frame.position.x) - frame.position.x)),
+            y: Math.max(frame.page.margin, pxToMm((menu.flowPos?.y ?? frame.position.y) - frame.position.y)),
+            width: 80, height: 14, fontSize: 12, color: "#27272A",
+          }),
+        },
+        {
+          label: "Ajouter un logo ou une image",
+          onClick: () => {
+            setPendingPageImageFrameId(frameId);
+            requestAnimationFrame(() => pageImageInputRef.current?.click());
+          },
+        },
+        {
           label: "Recadrer sur la page",
+          separator: true,
           onClick: () => fitBounds(frameRectPx(frame), { duration: motionMs(300), padding: 0.1 }),
         },
         {
@@ -1341,7 +1493,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
       const teamCount = descendantCounts.get(nodeId) ?? 0;
       const parentEdge = storeEdges.find((e) => e.kind !== "dotted" && e.target === nodeId);
       const items: ContextMenuItem[] = [
-        { label: "Ajouter un subordonné", hint: "Tab", onClick: () => addNode(nodeId) },
+        { label: "Modifier la fiche", onClick: () => onEditSelection?.("role") },
+        { label: "Ajouter un subordonné", hint: "Tab", onClick: () => { addNode(nodeId); onEditSelection?.("name"); } },
         { label: "Ajouter un collègue", hint: "Entrée", onClick: () => addNode(parentEdge?.source) },
         { label: "Dupliquer le membre", hint: "⌘/Ctrl+D", onClick: () => duplicateNode(nodeId) },
       ];
@@ -1355,7 +1508,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         });
       }
       if (childCount > 0) {
-        items.push({
+        if (nodeId !== teamViewRootId) items.push({ label: "Voir cette équipe", onClick: focusTeam });
+        if (nodeId !== teamViewRootId) items.push({
           label: isCollapsed ? "Déplier la branche" : "Replier la branche",
           hint: `${teamCount} membre${teamCount > 1 ? "s" : ""}`,
           separator: true,
@@ -1378,7 +1532,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
         items.push({
           label: "Détacher du responsable",
           separator: childCount === 0,
-          onClick: () => deleteEdge(parentEdge.id),
+          onClick: () => removeEdge(parentEdge.id),
         });
       }
       items.push({
@@ -1435,7 +1589,8 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     addNodeAt,
     duplicateNode,
     deleteNode,
-    deleteEdge,
+    removeEdge,
+    teamViewRootId,
     toggleCollapsed,
     expandAll,
     applyAutoLayout,
@@ -1448,16 +1603,22 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
     arrangeFrame,
     duplicateFrame,
     deleteFrame,
+    addFrameElement,
     pageGuideEnabled,
     page,
     centerNodeOnPage,
+    onEditSelection,
+    focusTeam,
   ]);
 
   const onSelectionChange: OnSelectionChangeFunc = useCallback(
     ({ nodes }) => {
-      const ids = nodes.map((n) => n.id);
-      lastCanvasSelectionRef.current = ids;
-      selectNodes(ids);
+      // Les éléments libres ont leur propre sélection React Flow. Ils ne sont
+      // pas des membres : ne jamais écrire leurs ids dans selectedNodeIds,
+      // sinon l'inspecteur et les raccourcis de l'organigramme les désélectionnent.
+      const memberIds = nodes.filter((node) => node.type === "orgNode").map((node) => node.id);
+      lastCanvasSelectionRef.current = memberIds;
+      selectNodes(memberIds);
       // Sélectionner des cartes (clic, lasso) désélectionne le lien actif.
       // Les arêtes émises par React Flow ne sont PAS reflétées ici : ce ne
       // sont que l'écho de nos propres flags (cf. selectedEdgeId).
@@ -1492,7 +1653,7 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
   return (
     <div
       ref={ref}
-      className="h-full w-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
+      className="canvas-focus-scope h-full w-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
       data-editor-canvas
       role="region"
       aria-label="Canevas de l’organigramme"
@@ -1617,17 +1778,36 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           arrangeDisabledReason={arrangeDisabledReason}
           distributionDisabledReasons={distributionDisabledReasons}
           onColorChange={(color) => updateNodesStyleOverride(selectedMemberIds, { accentColor: color })}
+          onOpenMenu={(event) => {
+            const id = selectedMemberIds[0];
+            if (!id) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: rect.left, y: rect.bottom + 6, nodeId: id });
+          }}
           onDuplicate={() => {
             const id = selectedMemberIds[0];
             if (id) duplicateNode(id);
           }}
-          onOpenInspector={() => {
-            window.requestAnimationFrame(() => {
-              document.querySelector<HTMLInputElement>("[data-org-node-name-input]")?.focus();
-            });
+          docked={dockSelection}
+          onOpenInspector={() => onEditSelection?.("role")}
+          onAddChild={() => {
+            const id = selectedMemberIds[0];
+            if (id) {
+              addNode(id);
+              onEditSelection?.("name");
+            }
           }}
+          onFocusTeam={selectedBranchRootId && selectedBranchRootId !== teamViewRootId ? focusTeam : undefined}
           onCreateBranchPage={selectedBranchRootId ? createBranchPage : undefined}
         />
+        {teamRoot && (
+          <Panel position="top-center" className="max-w-[calc(100%_-_2rem)]">
+            <div className="flex items-center gap-2 rounded-full border border-primary-300 bg-white px-2 py-1 pl-3 text-xs text-primary-900 shadow dark:border-primary-700 dark:bg-zinc-900 dark:text-primary-100">
+              <span className="truncate">Équipe de {teamRoot.data.name || "ce membre"}</span>
+              <button type="button" onClick={exitTeam} className="shrink-0 rounded-full px-2 py-1.5 font-semibold hover:bg-primary-100 focus-visible:outline-2 focus-visible:outline-primary-500 dark:hover:bg-primary-950">Tout afficher</button>
+            </div>
+          </Panel>
+        )}
         <Controls showInteractive={false} />
         <MiniMap
           pannable
@@ -1639,48 +1819,6 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
             pointerEvents: showMiniMap ? "auto" : "none",
           }}
         />
-
-        {/* Surface de sortie rapide : change layout.page (ou celle de la frame
-            sélectionnée) sans passer par la boîte d'export — même source de
-            vérité (invariant n° 9), donc le cadre de page et « Centrer sur la
-            page » suivent immédiatement. */}
-        {pageGuideEnabled && (
-          <Panel position="top-center" className="pointer-events-auto">
-            <div
-              className={`flex items-center gap-1 rounded-lg border px-1.5 py-1 shadow-sm ${
-                themeMode === "dark" ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200"
-              }`}
-            >
-              <PageFormatSelect
-                value={(selectedFrameId ? frames.find((f) => f.id === selectedFrameId)?.page.format : undefined) ?? page.format}
-                onChange={(format) => {
-                  const target = selectedFrameId ? frames.find((f) => f.id === selectedFrameId) : undefined;
-                  if (target) updateFrame(target.id, { page: { ...target.page, format } });
-                  else setPageSetup({ ...page, format });
-                }}
-                themeMode={themeMode}
-                compact
-                ariaLabel="Surface de sortie rapide"
-                className="w-44"
-              />
-              <span className={`mx-0.5 h-4 w-px ${themeMode === "dark" ? "bg-zinc-800" : "bg-zinc-200"}`} />
-              <button
-                onClick={() => {
-                  const target = selectedFrameId ? frames.find((f) => f.id === selectedFrameId) : undefined;
-                  const nextOrientation = (target?.page.orientation ?? page.orientation) === "portrait" ? "landscape" : "portrait";
-                  if (target) updateFrame(target.id, { page: { ...target.page, orientation: nextOrientation } });
-                  else setPageSetup({ ...page, orientation: nextOrientation });
-                }}
-                className={`cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors ${
-                  themeMode === "dark" ? "text-zinc-400 hover:bg-zinc-800" : "text-zinc-600 hover:bg-zinc-100"
-                }`}
-                title="Changer l'orientation"
-              >
-                {ORIENTATION_LABEL[(selectedFrameId ? frames.find((f) => f.id === selectedFrameId)?.page.orientation : undefined) ?? page.orientation]}
-              </button>
-            </div>
-          </Panel>
-        )}
 
         <Panel
           position="bottom-right"
@@ -1783,8 +1921,28 @@ export const Canvas = forwardRef<HTMLDivElement, CanvasProps>(({ themeMode = "li
           items={menuItems}
           onClose={() => setMenu(null)}
           themeMode={themeMode}
+          colors={menu.nodeId ? [...new Set([theme.accent, ...theme.palette])].slice(0, 5) : undefined}
+          onColorChange={menu.nodeId ? (color) => updateNodesStyleOverride([menu.nodeId!], { accentColor: color }) : undefined}
         />
       )}
+      <input
+        ref={pageImageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          const frameId = pendingPageImageFrameId;
+          if (!file || !frameId) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            addFrameElement(frameId, { type: "image", value: reader.result as string, x: 8, y: 8, width: 36, height: 22 });
+            setPendingPageImageFrameId(null);
+          };
+          reader.readAsDataURL(file);
+          event.target.value = "";
+        }}
+      />
     </div>
   );
 });

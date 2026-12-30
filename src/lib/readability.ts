@@ -11,7 +11,7 @@ import { computeChromeOffsets, type PdfFormat, type PdfOrientation } from "./pdf
  * découvrir un PDF illisible.
  */
 
-/** Taille en px CSS du nom sur une carte (text-xs de NodeCard). */
+/** Taille en px CSS du nom sur une carte. */
 export const NAME_FONT_PX = 12;
 export const PT_PER_MM = 72 / 25.4;
 

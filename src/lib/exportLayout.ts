@@ -1,9 +1,9 @@
-import { isHierarchyEdge, type OrgChartFile, type OrgEdge, type OrgNode } from "../types/orgchart";
+import { isHierarchyEdge, resolveDisplay, type OrgDisplayOptions, type OrgChartFile, type OrgEdge, type OrgNode } from "../types/orgchart";
 import { estimateReadability, type ReadabilityEstimate } from "./readability";
-import { CARD_HEIGHT, CARD_WIDTH, layoutCompact } from "./compactLayout";
+import { layoutCompact } from "./compactLayout";
 import { layoutWithElk } from "./elkLayout";
 import { buildChildrenMap, computeDescendants } from "./hierarchy";
-import { computeNodeWidth } from "./nodeStyle";
+import { computeNodeHeight, computeNodeWidth } from "./nodeStyle";
 
 /**
  * Optimiseur de disposition pour l'export : au lieu de constater qu'un
@@ -35,15 +35,15 @@ export interface RankedCandidate extends LayoutCandidate {
 }
 
 /** Encombrement du contenu en px CSS, marge intérieure de capture incluse. */
-export function contentBounds(nodes: OrgNode[]): { width: number; height: number } {
+export function contentBounds(nodes: OrgNode[], display: OrgDisplayOptions = resolveDisplay({})): { width: number; height: number } {
   if (nodes.length === 0) return { width: 1, height: 1 };
   const xs = nodes.map((n) => n.position.x);
   const ys = nodes.map((n) => n.position.y);
-  const maxRight = Math.max(...nodes.map((n) => n.position.x + computeNodeWidth(n)));
+  const maxRight = Math.max(...nodes.map((n) => n.position.x + computeNodeWidth(n, display.showPhotos)));
   const minLeft = Math.min(...xs);
   return {
     width: (maxRight - minLeft) * CONTENT_MARGIN_RATIO,
-    height: (Math.max(...ys) - Math.min(...ys) + CARD_HEIGHT) * CONTENT_MARGIN_RATIO,
+    height: (Math.max(...nodes.map((n) => n.position.y + computeNodeHeight(n, display))) - Math.min(...ys)) * CONTENT_MARGIN_RATIO,
   };
 }
 
@@ -55,11 +55,12 @@ export function contentBounds(nodes: OrgNode[]): { width: number; height: number
 export function rankCandidates(
   candidates: LayoutCandidate[],
   availWidthMm: number,
-  availHeightMm: number
+  availHeightMm: number,
+  display: OrgDisplayOptions = resolveDisplay({})
 ): RankedCandidate[] {
   const ranked = candidates
     .map((c) => {
-      const bounds = contentBounds(c.nodes);
+      const bounds = contentBounds(c.nodes, display);
       return { ...c, estimate: estimateReadability(bounds.width, bounds.height, availWidthMm, availHeightMm) };
     })
     .sort((a, b) => b.estimate.fontPt - a.estimate.fontPt);
@@ -83,22 +84,28 @@ const ROOT_GAP_Y = 64;
  * du 1,4:1 de l'A4 paysage. La racine unique reste centrée au-dessus.
  * Fonction pure.
  */
-export function layoutGridForRatio(nodes: OrgNode[], edges: OrgEdge[], targetRatio: number): OrgNode[] {
+export function layoutGridForRatio(
+  nodes: OrgNode[],
+  edges: OrgEdge[],
+  targetRatio: number,
+  display: OrgDisplayOptions = resolveDisplay({})
+): OrgNode[] {
   if (nodes.length === 0) return nodes;
-  const { nodes: compactNodes } = layoutCompact(nodes, edges);
-  const posById = new Map(compactNodes.map((n) => [n.id, n.position]));
-  const nodeIds = new Set(nodes.map((n) => n.id));
+  const { nodes: compactNodes } = layoutCompact(nodes, edges, display);
+  const compactById = new Map(compactNodes.map((node) => [node.id, node]));
 
   const children = buildChildrenMap(edges);
   const hasParent = new Set(
-    edges.filter((e) => isHierarchyEdge(e) && nodeIds.has(e.source)).map((e) => e.target)
+    edges.filter((e) => isHierarchyEdge(e) && compactById.has(e.source)).map((e) => e.target)
   );
   const roots = nodes.filter((n) => !hasParent.has(n.id));
 
   // Blocs à réagencer : sous-arbres des enfants de la racine unique,
   // ou sous-arbres des racines s'il y en a plusieurs.
   const singleRoot = roots.length === 1 ? roots[0] : undefined;
-  const blockRootIds = singleRoot ? children.get(singleRoot.id) ?? [] : roots.map((r) => r.id);
+  const blockRootIds = singleRoot
+    ? (children.get(singleRoot.id) ?? []).filter((id) => compactById.has(id))
+    : roots.map((root) => root.id);
   if (blockRootIds.length < 2) return compactNodes;
 
   interface Block {
@@ -110,20 +117,17 @@ export function layoutGridForRatio(nodes: OrgNode[], edges: OrgEdge[], targetRat
   }
 
   const blocks: Block[] = blockRootIds.map((rootId) => {
-    const ids = [rootId, ...computeDescendants(edges, rootId)].filter((id) => posById.has(id));
-    const xs = ids.map((id) => posById.get(id)!.x);
-    const ys = ids.map((id) => posById.get(id)!.y);
-    const minX = Math.min(...xs);
-    const minY = Math.min(...ys);
+    const members = [rootId, ...computeDescendants(edges, rootId)]
+      .map((id) => compactById.get(id))
+      .filter((node) => node !== undefined);
+    const minX = Math.min(...members.map((node) => node.position.x));
+    const minY = Math.min(...members.map((node) => node.position.y));
     return {
-      ids,
+      ids: members.map((node) => node.id),
       minX,
       minY,
-      width: Math.max(...ids.map((id) => {
-        const n = nodes.find((x) => x.id === id);
-        return posById.get(id)!.x + (n ? computeNodeWidth(n) : CARD_WIDTH);
-      })) - minX,
-      height: Math.max(...ys) - minY + CARD_HEIGHT,
+      width: Math.max(...members.map((node) => node.position.x + computeNodeWidth(node, display.showPhotos))) - minX,
+      height: Math.max(...members.map((node) => node.position.y + computeNodeHeight(node, display))) - minY,
     };
   });
 
@@ -139,7 +143,7 @@ export function layoutGridForRatio(nodes: OrgNode[], edges: OrgEdge[], targetRat
   // du fichier (les pôles restent dans l'ordre voulu par l'utilisateur).
   const offsets = new Map<string, { dx: number; dy: number }>();
   let rowX = 0;
-  let rowY = singleRoot ? CARD_HEIGHT + ROOT_GAP_Y + GRID_GAP_Y / 2 : 0;
+  let rowY = singleRoot ? computeNodeHeight(singleRoot, display) + ROOT_GAP_Y + GRID_GAP_Y / 2 : 0;
   let rowMaxHeight = 0;
   let gridWidth = 0;
 
@@ -159,8 +163,8 @@ export function layoutGridForRatio(nodes: OrgNode[], edges: OrgEdge[], targetRat
 
   if (singleRoot) {
     offsets.set(singleRoot.id, {
-      dx: (gridWidth - computeNodeWidth(singleRoot)) / 2 - posById.get(singleRoot.id)!.x,
-      dy: -posById.get(singleRoot.id)!.y,
+      dx: (gridWidth - computeNodeWidth(singleRoot, display.showPhotos)) / 2 - compactById.get(singleRoot.id)!.position.x,
+      dy: -compactById.get(singleRoot.id)!.position.y,
     });
   }
 
@@ -179,11 +183,12 @@ export async function buildCandidates(
   nodes: OrgNode[],
   edges: OrgEdge[],
   currentLayout: OrgChartFile["layout"],
-  targetRatio: number
+  targetRatio: number,
+  display: OrgDisplayOptions = resolveDisplay({})
 ): Promise<LayoutCandidate[]> {
   const [treeTb, treeLr] = await Promise.all([
-    layoutWithElk(nodes, edges, "TB"),
-    layoutWithElk(nodes, edges, "LR"),
+    layoutWithElk(nodes, edges, "TB", display),
+    layoutWithElk(nodes, edges, "LR", display),
   ]);
   return [
     {
@@ -197,13 +202,13 @@ export async function buildCandidates(
     {
       id: "compact",
       label: "Disposition compacte",
-      nodes: layoutCompact(nodes, edges).nodes,
+      nodes: layoutCompact(nodes, edges, display).nodes,
       layout: { direction: "TB", mode: "compact" },
     },
     {
       id: "grid",
       label: "Grille ajustée à la page",
-      nodes: layoutGridForRatio(nodes, edges, targetRatio),
+      nodes: layoutGridForRatio(nodes, edges, targetRatio, display),
       layout: { direction: "TB", mode: "compact" },
     },
   ];
@@ -214,8 +219,9 @@ export async function optimizeLayoutForPage(
   nodes: OrgNode[],
   edges: OrgEdge[],
   currentLayout: OrgChartFile["layout"],
-  avail: { width: number; height: number }
+  avail: { width: number; height: number },
+  display: OrgDisplayOptions = resolveDisplay({})
 ): Promise<RankedCandidate[]> {
-  const candidates = await buildCandidates(nodes, edges, currentLayout, avail.width / Math.max(1, avail.height));
-  return rankCandidates(candidates, avail.width, avail.height);
+  const candidates = await buildCandidates(nodes, edges, currentLayout, avail.width / Math.max(1, avail.height), display);
+  return rankCandidates(candidates, avail.width, avail.height, display);
 }

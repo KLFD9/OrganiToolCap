@@ -67,6 +67,21 @@ describe("buildEditableSpec", () => {
     expect(last.y).toBeCloseTo(cardB.y + cardB.h / 2, 6);
   });
 
+  it("respecte les accroches manuelles dans la géométrie exportée", () => {
+    const nodes: OrgNode[] = [
+      { id: "a", position: { x: 0, y: 0 }, data: { name: "Claire" } },
+      { id: "b", position: { x: 300, y: 200 }, data: { name: "Marc" } },
+    ];
+    const edges: OrgEdge[] = [{
+      id: "e1", source: "a", target: "b",
+      anchors: { source: { side: "bottom", offset: 0.25 }, target: { side: "top", offset: 0.75 } },
+    }];
+    const [connector] = buildEditableSpec(nodes, edges, glassCapTheme, AREA).connectors;
+    const [source, target] = buildEditableSpec(nodes, edges, glassCapTheme, AREA).cards;
+    expect(connector.points[0].x).toBeCloseTo(source.x + source.w * 0.25, 6);
+    expect(connector.points.at(-1)?.x).toBeCloseTo(target.x + target.w * 0.75, 6);
+  });
+
   it("thème glass : fond blanc, bordure accent ; thème flat : fond palette + texte contrasté", () => {
     const { nodes, edges } = org();
     const glass = buildEditableSpec(nodes, edges, glassCapTheme, AREA);
@@ -145,5 +160,18 @@ describe("buildEditableSpec", () => {
     const full = buildEditableSpec(nodes, edges, glassCapTheme, AREA);
     expect(full.cards[0].role).toBe("DG");
     expect(full.cards[0].department).toBe("Direction");
+  });
+
+  it("prépare le nom et les habilitations pour les exports selon leur affichage", () => {
+    const nodes: OrgNode[] = [{ id: "a", position: { x: 0, y: 0 }, data: {
+      name: "Camille Le Gall", givenName: "Camille", familyName: "Le Gall", role: "Technicienne",
+      qualifications: [{ label: "Mécanique", value: "M1" }],
+    } }];
+    const shown = buildEditableSpec(nodes, [], { ...glassCapTheme, display: { showRoles: false } }, AREA);
+    expect(shown.cards[0]).toMatchObject({ name: "Camille LE GALL", qualifications: "Méc. : M1" });
+    expect(shown.cards[0].role).toBeUndefined();
+    const hidden = buildEditableSpec(nodes, [], { ...glassCapTheme, display: { showQualifications: false } }, AREA);
+    expect(hidden.cards[0].qualifications).toBeUndefined();
+    expect(hidden.cards[0].role).toBe("Technicienne");
   });
 });

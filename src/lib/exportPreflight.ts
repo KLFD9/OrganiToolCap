@@ -92,12 +92,13 @@ function overlappingNodeIds(nodes: OrgNode[], theme: Pick<OrgTheme, "display">):
  */
 export function analyzeExportPreflight(input: ExportPreflightInput): ExportPreflightResult {
   const issues: ExportPreflightIssue[] = [];
-  const allPagesSelected = !input.scopeFrameIds || input.scopeFrameIds.size === input.frames.length;
   const membership = input.frames.length > 0 ? computeFrameMembership(input.frames, input.nodes) : null;
   const activeFrames = input.frames.filter(
     (frame) => !input.scopeFrameIds || input.scopeFrameIds.has(frame.id)
   );
+  const allPagesSelected = activeFrames.length === input.frames.length;
   const exportedNodeIds = new Set<string>();
+  let exportedPageCount = 0;
 
   if (membership) {
     for (const frame of activeFrames) {
@@ -108,10 +109,13 @@ export function analyzeExportPreflight(input: ExportPreflightInput): ExportPrefl
           code: "empty-page",
           severity: "warning",
           title: `${frame.name} est vide`,
-          detail: "La page apparaîtra sans organigramme dans le document exporté.",
+          detail: input.destination === "web"
+            ? "La page ne sera pas incluse dans le ZIP."
+            : "La page apparaîtra sans organigramme dans le document exporté.",
           pageId: frame.id,
         });
       }
+      if (input.destination !== "web" || pageNodeIds.length > 0) exportedPageCount += 1;
 
       const pageNodeIdSet = new Set(pageNodeIds);
       const pageNodes = input.nodes.filter((node) => pageNodeIdSet.has(node.id));
@@ -164,11 +168,12 @@ export function analyzeExportPreflight(input: ExportPreflightInput): ExportPrefl
       });
     }
 
-    if (allPagesSelected) {
+    if (activeFrames.length > 1) {
       const crossPageEdges = input.edges.filter((edge) => {
         const sourceFrame = membership.frameOf.get(edge.source);
         const targetFrame = membership.frameOf.get(edge.target);
-        return sourceFrame && targetFrame && sourceFrame !== targetFrame;
+        return sourceFrame && targetFrame && sourceFrame !== targetFrame &&
+          exportedNodeIds.has(edge.source) && exportedNodeIds.has(edge.target);
       });
       if (crossPageEdges.length > 0) {
         const nodeIds = [...new Set(crossPageEdges.flatMap((edge) => [edge.source, edge.target]))];
@@ -176,7 +181,7 @@ export function analyzeExportPreflight(input: ExportPreflightInput): ExportPrefl
           code: "links-between-pages",
           severity: "warning",
           title: `${crossPageEdges.length} ${plural(crossPageEdges.length, "lien")} entre pages`,
-          detail: `${plural(crossPageEdges.length, "Il ne sera pas tracé", "Ils ne seront pas tracés")} dans le PDF page par page.`,
+          detail: `${plural(crossPageEdges.length, "Il ne sera pas tracé", "Ils ne seront pas tracés")} dans un export page par page.`,
           nodeIds,
         });
       }
@@ -244,6 +249,6 @@ export function analyzeExportPreflight(input: ExportPreflightInput): ExportPrefl
     warningCount: issues.filter((issue) => issue.severity === "warning").length,
     infoCount: issues.filter((issue) => issue.severity === "info").length,
     exportedNodeCount: exportedNodeIds.size,
-    exportedPageCount: input.frames.length > 0 ? activeFrames.length : 1,
+    exportedPageCount: membership ? exportedPageCount : 1,
   };
 }

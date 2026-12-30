@@ -67,11 +67,14 @@ function serializeNode(node: OrgNode): Record<string, unknown> {
   return {
     id: node.id,
     name: node.data.name,
+    familyName: node.data.familyName,
+    givenName: node.data.givenName,
     role: node.data.role,
     department: node.data.department,
     email: node.data.email,
     phone: node.data.phone,
     avatarUrl: node.data.avatarUrl,
+    qualifications: node.data.qualifications,
     x: node.position.x,
     y: node.position.y,
     styleOverride: node.styleOverride,
@@ -85,6 +88,7 @@ function serializeEdge(edge: OrgEdge): Record<string, unknown> {
     target: edge.target,
     kind: edge.kind,
     routing: edge.routing,
+    anchors: edge.anchors,
   };
 }
 
@@ -168,10 +172,13 @@ export function readOrgChartFromCollaborationDocument(doc: Y.Doc): OrgChartFile 
       id: node.id,
       data: {
         name: node.name,
+        ...(node.familyName !== undefined ? { familyName: node.familyName } : {}),
+        ...(node.givenName !== undefined ? { givenName: node.givenName } : {}),
         ...(node.role !== undefined ? { role: node.role } : {}),
         ...(node.department !== undefined ? { department: node.department } : {}),
         ...(node.email !== undefined ? { email: node.email } : {}),
         ...(node.phone !== undefined ? { phone: node.phone } : {}),
+        ...(node.qualifications !== undefined ? { qualifications: node.qualifications } : {}),
         ...(node.avatarUrl !== undefined ? { avatarUrl: node.avatarUrl } : {}),
       },
       position: { x: node.x, y: node.y },

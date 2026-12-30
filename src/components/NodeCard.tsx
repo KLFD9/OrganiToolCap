@@ -1,7 +1,9 @@
+import { qualificationTint } from "../lib/qualificationTint";
+import { localImageSource } from "../lib/localImage";
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { resolveDisplay, type OrgNode, type OrgTheme } from "../types/orgchart";
-import { computeNodeHeight, computeNodeStyle, getContrastColor, computeNodeWidth, formatPhoneNumber } from "../lib/nodeStyle";
+import { DYNAMIC_CONTACT_MARGIN, DYNAMIC_CONTACT_PADDING, DYNAMIC_DEPARTMENT_INSET, DYNAMIC_DEPARTMENT_WIDTH, cardName, cardQualifications, cardSubtitle, computeNodeHeight, computeNodeStyle, getContrastColor, computeNodeWidth, formatPhoneNumber } from "../lib/nodeStyle";
 import { useOrgChartStore } from "../store/useOrgChartStore";
 import { Mail, Phone } from "lucide-react";
 
@@ -73,7 +75,8 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
     ...(inheritedAccentColor ? { accentColor: inheritedAccentColor } : {}),
   });
   const display = resolveDisplay(theme);
-  const { name, role, department, email, phone, avatarUrl } = orgNode.data;
+  const { name, department, email, phone } = orgNode.data;
+  const avatarUrl = localImageSource(orgNode.data.avatarUrl);
 
   const isGlass = theme.nodeStyle === "glass";
   const isFlat = theme.nodeStyle === "flat";
@@ -91,7 +94,7 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
 
   // Ombres portées de style Awwwards
   const shadowStyle = selected
-    ? "0 0 0 2px var(--color-primary-500), 0 0 0 5px rgba(109, 74, 174, 0.18), 0 20px 40px -10px rgba(0, 0, 0, 0.18)"
+    ? "0 0 0 2px #fff, 0 0 0 5px #472F74, 0 20px 40px -10px rgba(0, 0, 0, 0.18)"
     : outOfPage
     ? "0 0 0 2px rgba(245, 158, 11, 0.75), 0 8px 30px -10px rgba(0, 0, 0, 0.06)"
     : isNeon
@@ -132,6 +135,8 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
   const deptColor = isColoredBg ? style.textColor : style.accentColor;
 
   const cardWidth = computeNodeWidth(orgNode, display.showPhotos);
+  const role = cardSubtitle(orgNode, display);
+  const qualifications = cardQualifications(orgNode, display);
   const cardHeight = computeNodeHeight(orgNode, display);
   const hasDepartment = Boolean(department && display.showDepartments);
   const hasContacts = Boolean((email && display.showEmails) || (phone && display.showPhones));
@@ -167,7 +172,7 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
       {/* Badge « hors page » (mode multi-pages) */}
       {outOfPage && (
         <div
-          className="pointer-events-none absolute -top-2.5 right-3 z-10 rounded-full border px-2 py-0.5 font-mono text-[8px] font-bold uppercase tracking-widest"
+          className="pointer-events-none absolute -top-2.5 left-3 z-10 rounded-full border px-2 py-0.5 font-mono text-[8px] font-bold uppercase tracking-widest"
           style={{
             background: "#fffbeb",
             borderColor: "rgba(245, 158, 11, 0.5)",
@@ -194,10 +199,14 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
       {/* Pôle / Département */}
       {department && display.showDepartments && (
         <div
-          className="mb-2.5 inline-flex max-w-full items-center rounded-full px-2.5 py-0.5 font-mono text-[8px] font-bold uppercase tracking-widest"
+          className={isMinimal
+            ? "pointer-events-none absolute top-0 -translate-y-1/2 truncate rounded-full px-2 text-[10px] font-semibold leading-4"
+            : "mb-2.5 inline-flex max-w-full items-center rounded-full px-2.5 py-0.5 font-mono text-[8px] font-bold uppercase tracking-widest"}
+          title={department}
           style={{
-            background: deptBg,
-            color: deptColor,
+            background: isMinimal ? style.accentColor : deptBg,
+            color: isMinimal ? getContrastColor(style.accentColor) : deptColor,
+            ...(isMinimal && { right: DYNAMIC_DEPARTMENT_INSET, maxWidth: `${DYNAMIC_DEPARTMENT_WIDTH * 100}%` }),
           }}
         >
           {department}
@@ -205,7 +214,7 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
       )}
 
       {/* Détails du membre */}
-      <div className="flex items-center gap-3">
+      <div className={`flex ${isMinimal ? "items-start" : "items-center"} gap-3 ${qualifications ? "min-h-14" : ""}`}>
         {display.showPhotos &&
           (avatarUrl ? (
             <img
@@ -227,12 +236,24 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
           ))}
 
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-bold leading-normal tracking-tight break-words" style={{ color: style.textColor }}>
-            {name || "Sans nom"}
+          <div className="text-xs font-extrabold leading-normal break-words" style={{ color: style.textColor }}>
+            {cardName(orgNode)}
           </div>
           {role && display.showRoles && (
-            <div className={`text-[10px] leading-relaxed mt-0.5 font-medium break-words ${isDarkText ? "opacity-90" : "opacity-80"}`}>
+            <div className={`text-[10px] leading-relaxed mt-0.5 font-medium truncate ${isDarkText ? "opacity-90" : "opacity-80"}`}>
               {role}
+            </div>
+          )}
+          {qualifications && (
+            <div className="mt-1.5 space-y-0.5 text-[10px] font-semibold leading-[14px]" aria-label="Habilitations">
+              {qualifications.split("\n").map((line, index) => {
+                if (!isMinimal) return <div key={index} className="truncate" title={line}>{line}</div>;
+                const separator = line.indexOf(":");
+                const label = line.slice(0, separator).trim();
+                return <div key={index} title={line} className="grid grid-cols-[2.75rem_minmax(0,1fr)] rounded px-1.5" style={{ backgroundColor: qualificationTint(label), color: "#202027" }}>
+                  <span>{label}</span><span className="truncate font-normal">{line.slice(separator + 1).trim()}</span>
+                </div>;
+              })}
             </div>
           )}
         </div>
@@ -242,7 +263,7 @@ function NodeCardImpl({ data, selected }: NodeProps & { data: NodeCardData }) {
       {((email && display.showEmails) || (phone && display.showPhones)) && (
         <div
           className="mt-3.5 pt-3 border-t flex flex-col gap-1.5"
-          style={{ borderColor: isDarkText ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.08)" }}
+          style={{ ...(isMinimal && { marginTop: DYNAMIC_CONTACT_MARGIN, paddingTop: DYNAMIC_CONTACT_PADDING }), borderColor: isDarkText ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.08)" }}
         >
           {email && display.showEmails && (
             <div className={`flex items-center gap-2 text-[10px] tracking-tight break-all ${isDarkText ? "opacity-70" : "opacity-60"}`}>

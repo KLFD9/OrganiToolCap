@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildChildrenMap, computeDescendants, computeDescendantCounts, computeHiddenNodeIds, revealNodeInCollapsedBranches } from "./hierarchy";
-import type { OrgEdge } from "../types/orgchart";
+import { computeCanvasHiddenNodeIds, directionRoots, buildChildrenMap, computeDescendants, computeDescendantCounts, computeHiddenNodeIds, revealNodeInCollapsedBranches } from "./hierarchy";
+import type { OrgEdge, OrgNode } from "../types/orgchart";
 
 // Arbre : a → (b, c) ; b → (d, e) ; d → f
 const edges: OrgEdge[] = [
@@ -75,5 +75,31 @@ describe("computeDescendantCounts", () => {
     ];
     const counts = computeDescendantCounts(cyclic);
     expect(counts.get("x")).toBeGreaterThanOrEqual(1);
+  });
+});
+
+const people = ["a", "b", "c", "d", "e", "f"].map(
+  (id): OrgNode => ({ id, data: { name: id }, position: { x: 0, y: 0 } })
+);
+const functional: OrgEdge = { id: "functional", source: "b", target: "c", kind: "dotted" };
+
+describe("vue d’équipe et direction", () => {
+  it("ignore les replis des ancêtres et de la racine de la vue, respecte les autres et ignore les pointillés", () => {
+    expect(computeCanvasHiddenNodeIds(people, [...edges, functional], ["a", "b", "d"], "b"))
+      .toEqual(new Set(["a", "c", "f"]));
+    expect(computeCanvasHiddenNodeIds(people, edges, ["a", "b", "d"], null))
+      .toEqual(new Set(["b", "c", "d", "e", "f"]));
+  });
+
+  it("propose les équipes directement sous la direction générale", () => {
+    expect(directionRoots(people, [...edges, functional]).map((node) => node.id)).toEqual(["b"]);
+  });
+
+  it("propose les responsables racines d’une forêt, hors membres isolés", () => {
+    expect(directionRoots(people, [
+      { id: "ab", source: "a", target: "b" },
+      { id: "cd", source: "c", target: "d" },
+      functional,
+    ]).map((node) => node.id)).toEqual(["a", "c"]);
   });
 });

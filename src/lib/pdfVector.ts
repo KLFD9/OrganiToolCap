@@ -1,13 +1,15 @@
+import { qualificationTint } from "./qualificationTint";
 import { resolveDisplay, type OrgEdge, type OrgNode, type OrgTheme } from "../types/orgchart";
 import { buildEditableSpec, type EditableSlideSpec } from "./pptxEditable";
-import { computeNodeWidth } from "./nodeStyle";
+import { DYNAMIC_CONTACT_MARGIN, DYNAMIC_CONTACT_PADDING, DYNAMIC_DEPARTMENT_INSET, DYNAMIC_DEPARTMENT_WIDTH, QUALIFICATIONS_EXTRA_GAP, computeNodeWidth, getContrastColor } from "./nodeStyle";
 import { nameInitials } from "./nameInitials";
 import { blendHex } from "./colorBlend";
 import type { FramePageContent } from "./frames";
-import { COMFORT_MM_PER_PX } from "./readability";
+import { COMFORT_MM_PER_PX, NAME_FONT_PX } from "./readability";
 import {
   applyPdfMetadata,
   drawPageChrome,
+  drawPageElements,
   safeFileName,
   type ExportProgressCallback,
   type PdfExportOptions,
@@ -184,6 +186,7 @@ async function drawVectorPage(
       : undefined
   );
   if (spec.cards.length > 0) drawEditableSpec(pdf, spec, theme);
+  await drawPageElements(pdf, options.pageElements);
 }
 
 /** Dessine cartes et connecteurs d'une spec éditable (réplique de NodeCard). */
@@ -270,13 +273,13 @@ function drawEditableSpec(pdf: JsPdfLike, spec: EditableSlideSpec, theme: OrgThe
     // Badge de pôle : pilule accent translucide, texte 8 px gras espacé
     if (card.department) {
       pdf.setFont("helvetica", "bold");
-      pdf.setFontSize(pt(8));
-      const charSpace = px(0.8); // Tailwind `tracking-widest` à 8 px = 0,8 px
-      const pillPadX = px(10); // NodeCard `px-2.5`
+      pdf.setFontSize(pt(isMinimal ? 10 : 8));
+      const charSpace = px(isMinimal ? 0 : 0.8); // Tailwind `tracking-widest` à 8 px = 0,8 px
+      const pillPadX = px(isMinimal ? 8 : 10); // NodeCard `px-2.5`
       const label = truncateSpacedTextToWidth(
         pdf,
-        card.department.toUpperCase(),
-        innerW - pillPadX * 2,
+        isMinimal ? card.department : card.department.toUpperCase(),
+        (isMinimal ? w * DYNAMIC_DEPARTMENT_WIDTH : innerW) - pillPadX * 2,
         charSpace
       );
       const labelW = pdf.getTextWidth(label) + Math.max(0, label.length - 1) * charSpace;
@@ -285,16 +288,25 @@ function drawEditableSpec(pdf: JsPdfLike, spec: EditableSlideSpec, theme: OrgThe
       const pillBg = solidBg || isNeon
         ? blendHex(card.textColor, card.fillColor, 0.14)
         : blendHex(card.accentColor, card.fillColor, 0.09);
-      pdf.setFillColor(`#${pillBg}`);
-      pdf.roundedRect(x + padX, cursorY, pillW, pillH, pillH / 2, pillH / 2, "F");
-      pdf.setTextColor(`#${card.deptColor}`);
-      pdf.text(label, x + padX + pillPadX, cursorY + pillH / 2, { baseline: "middle", charSpace });
-      cursorY += pillH + px(10);
+      if (isMinimal) {
+        const legendX = x + w - px(DYNAMIC_DEPARTMENT_INSET) - pillW;
+        pdf.setFillColor(`#${card.accentColor}`);
+        pdf.roundedRect(legendX, y - px(8), pillW, px(16), px(8), px(8), "F");
+        pdf.setTextColor(getContrastColor(`#${card.accentColor}`));
+        pdf.text(label, legendX + pillPadX, y, { baseline: "middle", charSpace });
+      } else {
+        pdf.setFillColor(`#${pillBg}`);
+        pdf.roundedRect(x + padX, cursorY, pillW, pillH, pillH / 2, pillH / 2, "F");
+        pdf.setTextColor(`#${card.deptColor}`);
+        pdf.text(label, x + padX + pillPadX, cursorY + pillH / 2, { baseline: "middle", charSpace });
+        cursorY += pillH + px(10);
+      }
     }
 
     // Rangée avatar (40 px) + nom (12 px) / poste (10 px)
     const avatarD = display.showPhotos ? px(40) : 0;
-    const rowH = Math.max(avatarD, px(30));
+    const qualificationLines = card.qualifications?.split("\n") ?? [];
+    const rowH = Math.max(avatarD, px(qualificationLines.length ? 40 + qualificationLines.length * 16 + QUALIFICATIONS_EXTRA_GAP : 30));
     const rowCenterY = !card.department && !card.email && !card.phone
       ? y + h / 2
       : cursorY + rowH / 2;
@@ -317,10 +329,11 @@ function drawEditableSpec(pdf: JsPdfLike, spec: EditableSlideSpec, theme: OrgThe
 
     const textX = x + padX + (avatarD > 0 ? avatarD + px(12) : 0);
     const textW = Math.max(1, x + w - padX - textX);
-    const nameY = card.role ? rowCenterY - px(8) : rowCenterY;
+    const detailHeight = (card.role ? 16 : 0) + (qualificationLines.length ? 15 + QUALIFICATIONS_EXTRA_GAP + (qualificationLines.length - 1) * 16 : 0);
+    const nameY = rowCenterY - px(detailHeight / 2);
 
     pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(pt(12));
+    pdf.setFontSize(pt(NAME_FONT_PX));
     pdf.setTextColor(`#${card.textColor}`);
     pdf.text(truncateToWidth(pdf, card.name, textW), textX, nameY, { baseline: "middle" });
 
@@ -328,13 +341,34 @@ function drawEditableSpec(pdf: JsPdfLike, spec: EditableSlideSpec, theme: OrgThe
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(pt(10));
       pdf.setTextColor(textOn(card.fillColor, card.textColor, 0.8));
-      pdf.text(truncateToWidth(pdf, card.role, textW), textX, nameY + px(15), { baseline: "middle" });
+      pdf.text(truncateToWidth(pdf, card.role, textW), textX, nameY + px(16), { baseline: "middle" });
+    }
+    if (card.qualifications) {
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(pt(10));
+      pdf.setTextColor(textOn(card.fillColor, card.textColor, 0.75));
+      qualificationLines.forEach((line, index) => {
+        const lineY = nameY + px((card.role ? 31 : 15) + QUALIFICATIONS_EXTRA_GAP + 16 * index);
+        if (!isMinimal) {
+          pdf.text(truncateToWidth(pdf, line, textW), textX, lineY, { baseline: "middle" });
+          return;
+        }
+        const separator = line.indexOf(":");
+        const label = line.slice(0, separator).trim();
+        pdf.setFillColor(qualificationTint(label));
+        pdf.roundedRect(textX, lineY - px(7), textW, px(14), px(3), px(3), "F");
+        pdf.setTextColor("#202027");
+        pdf.setFont("helvetica", "bold");
+        pdf.text(label, textX + px(6), lineY, { baseline: "middle" });
+        pdf.setFont("helvetica", "normal");
+        pdf.text(truncateToWidth(pdf, line.slice(separator + 1).trim(), Math.max(1, textW - px(56))), textX + px(50), lineY, { baseline: "middle" });
+      });
     }
 
     // Contacts (e-mail & téléphone) : mêmes espacements que NodeCard
     // (`mt-3.5 pt-3`, icône 14 px, gap 8 px, texte 10 px).
     if (card.email || card.phone) {
-      const lineY = cursorY + rowH + px(14);
+      const lineY = cursorY + rowH + px(isMinimal ? DYNAMIC_CONTACT_MARGIN : 14);
       pdf.setDrawColor(textOn(card.fillColor, card.textColor, 0.08));
       pdf.setLineWidth(px(1));
       pdf.line(x + padX, lineY, x + w - padX, lineY);
@@ -346,7 +380,7 @@ function drawEditableSpec(pdf: JsPdfLike, spec: EditableSlideSpec, theme: OrgThe
       pdf.setDrawColor(contactColor);
       pdf.setLineWidth(px(1.05));
 
-      let contactCenterY = lineY + px(CONTACT_BORDER_TO_ROW_CENTER_PX);
+      let contactCenterY = lineY + px(CONTACT_BORDER_TO_ROW_CENTER_PX + (isMinimal ? DYNAMIC_CONTACT_PADDING - 12 : 0));
       const iconSize = px(CONTACT_ICON_PX);
       const textX = x + padX + iconSize + px(CONTACT_GAP_PX);
       const textW = Math.max(1, innerW - iconSize - px(CONTACT_GAP_PX));
@@ -424,6 +458,7 @@ export async function buildFramesPdfVector(
       logoUrl: page.logoUrl ?? common.logoUrl,
       secondaryLogoUrl: page.secondaryLogoUrl ?? common.secondaryLogoUrl,
       chromeLayout: page.chromeLayout,
+      pageElements: page.frame.elements,
     };
     const label = pages.length > 1 ? `${page.frame.name} · ${i + 1}/${pages.length}` : undefined;
     await drawVectorPage(

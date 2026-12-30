@@ -1,5 +1,13 @@
 # OrganiTool CAP — Point d’avancement
 
+## 25 novembre 2026 — Fiabilité de l’éditeur
+
+- Les cartes riches en coordonnées restent espacées en disposition compacte.
+- L’éditeur préserve les modifications intervenues pendant un enregistrement et demande confirmation avant de remplacer des modifications par une nouvelle page vierge, un modèle ou l’exemple.
+- Les fenêtres d’export se pilotent au clavier. L’option PDF modifiable précise que le fichier contient le document complet, y compris les données masquées.
+- Les images ajoutées restent intégrées au fichier. Les anciennes adresses distantes sont ignorées au rendu.
+- Les dépendances signalées par npm ont été corrigées. Le [suivi de développement](docs/SUIVI_DEVELOPPEMENT.md) détaille la recette et ses limites.
+
 ## Collaboration en direct
 
 - Partage d’un organigramme par lien, sans création de compte.

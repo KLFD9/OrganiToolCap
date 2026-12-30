@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { CARD_HEIGHT, CARD_WIDTH } from "../lib/compactLayout";
 import { useOrgChartStore } from "../store/useOrgChartStore";
@@ -17,8 +17,8 @@ import {
   type PdfOrientation,
 } from "../lib/pdfExport";
 import { availableAreaForSetup, COMFORT_MM_PER_PX, estimateReadability, pageAvailableArea, READABLE_PT_GOOD } from "../lib/readability";
-import { computeHiddenNodeIds } from "../lib/hierarchy";
-import { buildFramePages, frameNodeId, frameRectPx, type FramePageContent } from "../lib/frames";
+import { computeCanvasHiddenNodeIds, computeHiddenTeamNodeIds } from "../lib/hierarchy";
+import { buildFramePages, computeFrameMembership, frameNodeId, frameRectPx, type FramePageContent } from "../lib/frames";
 import { analyzeExportPreflight, type ExportPreflightIssue } from "../lib/exportPreflight";
 import { PageFormatSelect } from "./PageFormatSelect";
 import {
@@ -56,6 +56,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
   const storeNodes = useOrgChartStore((s) => s.nodes);
   const storeEdges = useOrgChartStore((s) => s.edges);
   const collapsedNodeIds = useOrgChartStore((s) => s.collapsedNodeIds);
+  const teamViewRootId = useOrgChartStore((s) => s.teamViewRootId);
   const expandAll = useOrgChartStore((s) => s.expandAll);
   const pageSetup = useOrgChartStore((s) => s.layout.page);
   const setPageSetup = useOrgChartStore((s) => s.setPageSetup);
@@ -81,11 +82,11 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
   const [includeFooter, setIncludeFooter] = useState(true);
   const [includeLogos, setIncludeLogos] = useState(true);
   const [multiPage, setMultiPage] = useState(false);
-  /** Périmètre en mode multi-pages : toutes les pages, ou une seule (id de frame). */
-  const [scope, setScope] = useState<"all" | string>("all");
+  const [pdfScope, setPdfScope] = useState("all");
+  const [webScope, setWebScope] = useState("");
+  const [pdfPageIds, setPdfPageIds] = useState<string[]>([]);
+  const [webPageIds, setWebPageIds] = useState<string[]>([]);
   const hasFrames = frames.length > 0;
-  // Un frame supprimé pendant que le dialogue est fermé : repli sur « toutes »
-  if (scope !== "all" && !frames.some((f) => f.id === scope)) setScope("all");
   const [pdfVector, setPdfVector] = useState(true);
   const [includeEditableSource, setIncludeEditableSource] = useState(false);
   const [transparentBg, setTransparentBg] = useState(false);
@@ -96,8 +97,8 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
 
   // L'export est WYSIWYG : les branches repliées n'y figurent pas.
   const hiddenIds = useMemo(
-    () => computeHiddenNodeIds(collapsedNodeIds, storeEdges),
-    [collapsedNodeIds, storeEdges]
+    () => computeCanvasHiddenNodeIds(storeNodes, storeEdges, collapsedNodeIds, teamViewRootId),
+    [storeNodes, collapsedNodeIds, storeEdges, teamViewRootId]
   );
   const visibleNodes = useMemo(
     () => (hiddenIds.size === 0 ? storeNodes : storeNodes.filter((n) => !hiddenIds.has(n.id))),
@@ -110,6 +111,32 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
         : storeEdges.filter((e) => !hiddenIds.has(e.source) && !hiddenIds.has(e.target)),
     [storeEdges, hiddenIds]
   );
+  const teamHiddenCount = useMemo(
+    () => computeHiddenTeamNodeIds(storeNodes, storeEdges, teamViewRootId).size,
+    [storeNodes, storeEdges, teamViewRootId]
+  );
+  const exportFrames = useMemo(() => {
+    if (!teamViewRootId || !hasFrames || !open) return frames;
+    const { byFrame } = computeFrameMembership(frames, visibleNodes);
+    return frames.filter((frame) => (byFrame.get(frame.id)?.length ?? 0) > 0);
+  }, [frames, hasFrames, open, teamViewRootId, visibleNodes]);
+  const frameId = (id: string) => `page:${id}`;
+  const selectedPageIds = activeTab === "pdf" ? pdfPageIds : webPageIds;
+  const setSelectedPageIds = activeTab === "pdf" ? setPdfPageIds : setWebPageIds;
+  const requestedScope = activeTab === "pdf" ? pdfScope : webScope;
+  const availableScope = exportFrames.length > 1 &&
+    (requestedScope === "chosen" || exportFrames.some((frame) => frameId(frame.id) === requestedScope));
+  const scope = availableScope || requestedScope === "all"
+    ? requestedScope
+    : activeTab === "web" && exportFrames[0] ? frameId(exportFrames[0].id) : "all";
+  const scopedFrameIds = useMemo(() => {
+    if (!hasFrames) return undefined;
+    if (scope === "all") return teamViewRootId ? new Set(exportFrames.map((frame) => frame.id)) : undefined;
+    return new Set(scope === "chosen"
+      ? exportFrames.filter((frame) => selectedPageIds.includes(frame.id)).map((frame) => frame.id)
+      : [scope.slice("page:".length)]);
+  }, [hasFrames, scope, selectedPageIds, exportFrames, teamViewRootId]);
+
   const [busy, setBusy] = useState<string | null>(null);
   const [exportProgress, setExportProgress] = useState<{ current: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -117,14 +144,42 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
   const [pdfPreview, setPdfPreview] = useState<{ url: string; filename: string; editable: boolean } | null>(null);
   const [webPreviewUrl, setWebPreviewUrl] = useState<string | null>(null);
 
+  const exportDialogRef = useRef<HTMLDialogElement>(null);
+  const previewDialogRef = useRef<HTMLDialogElement>(null);
+  const previewOpen = Boolean(pdfPreview);
+
+  useEffect(() => {
+    const dialog = exportDialogRef.current;
+    if (!open || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [open]);
+
+  useEffect(() => {
+    const dialog = previewDialogRef.current;
+    if (!open || !previewOpen || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [open, previewOpen]);
+
   useEffect(() => {
     return () => {
       if (pdfPreview) URL.revokeObjectURL(pdfPreview.url);
     };
   }, [pdfPreview]);
 
+  const closePreview = () => {
+    previewDialogRef.current?.close();
+    setPdfPreview(null);
+  };
+
   const handleClose = () => {
     setPdfPreview(null);
+    setIncludeEditableSource(false);
+    setPdfScope("all");
+    setWebScope("");
+    setPdfPageIds([]);
+    setWebPageIds([]);
     setWebPreviewUrl(null);
     onClose();
   };
@@ -147,7 +202,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
     const withLogoRule = includeLogos
       ? withTitleRule
       : withTitleRule.map((p) => ({ ...p, logoUrl: undefined, secondaryLogoUrl: undefined }));
-    return scope === "all" ? withLogoRule : withLogoRule.filter((p) => p.frame.id === scope);
+    return scopedFrameIds ? withLogoRule.filter((p) => scopedFrameIds.has(p.frame.id)) : withLogoRule;
   }, [
     hasFrames,
     open,
@@ -157,7 +212,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
     includeTitle,
     includeLogos,
     meta,
-    scope,
+    scopedFrameIds,
     theme.logoUrl,
     theme.secondaryLogoUrl,
   ]);
@@ -237,7 +292,6 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
   ]);
 
   const preflight = useMemo(() => {
-    const scopedFrameIds = hasFrames && scope !== "all" ? new Set([scope]) : undefined;
     const readabilityCheck = frameReadability
       ? {
           rating: frameReadability.rating,
@@ -256,13 +310,12 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
       scopeFrameIds: scopedFrameIds,
       includeTitle,
       title: meta.title,
-      hiddenNodeCount: hiddenIds.size,
+      hiddenNodeCount: hiddenIds.size - teamHiddenCount,
       readability: readabilityCheck,
       destination: activeTab,
     });
   }, [
-    hasFrames,
-    scope,
+    scopedFrameIds,
     frameReadability,
     readability,
     visibleNodes,
@@ -272,8 +325,15 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
     includeTitle,
     meta.title,
     hiddenIds.size,
+    teamHiddenCount,
     activeTab,
   ]);
+
+  const webBatch = hasFrames && (scope === "chosen" || (scope === "all" && exportFrames.length > 1));
+  const emptyScope = hasFrames && framePages.length === 0;
+  const webExportablePageCount = framePages.filter((page) => page.nodes.length > 0).length;
+  const hasExportableMembers = hasFrames ? webExportablePageCount > 0 : visibleNodes.length > 0;
+  const allPagesSelected = exportFrames.every((frame) => selectedPageIds.includes(frame.id));
 
   if (!open) return null;
 
@@ -324,26 +384,19 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
     // de groupe restent inclus : contrairement au cadre de page, ce sont un
     // élément visuel voulu dans l'export.
     let nodes = getNodes().filter((n) => n.type !== "pageGuide" && n.type !== "chromeElement");
-    // Périmètre « cette page » : seuls les membres de la page sont capturés
-    // (exports image ; les moteurs par page utilisent framePages directement).
-    if (hasFrames && scope !== "all" && kind !== "web-zip") {
-      const inScope = new Set(framePages.flatMap((p) => p.nodes.map((n) => n.id)));
-      nodes = nodes.filter((n) => inScope.has(n.id));
-    }
-    const allWebFramePages = kind === "web-zip"
-      ? buildFramePages(frames, visibleNodes, visibleEdges, {
-          title: meta.title,
-          subtitle: meta.subtitle,
-          chromeLayout: meta.chromeLayout,
-        })
-      : null;
-    const frameNodeCount = allWebFramePages
-      ? allWebFramePages.reduce((total, page) => total + page.nodes.length, 0)
-      : framePages.reduce((total, page) => total + page.nodes.length, 0);
-    if (hasFrames && frameNodeCount === 0) {
-      setError(kind === "web-zip" || scope === "all" ? "Toutes les pages sont vides." : "Cette page est vide.");
+    // Les sorties par page utilisent exactement le même périmètre que le contrôle.
+    const frameNodeCount = framePages.reduce((total, page) => total + page.nodes.length, 0);
+    if (hasFrames && (framePages.length === 0 || frameNodeCount === 0)) {
+      setError(framePages.length === 0 ? "Choisissez au moins une page." : "Les pages choisies sont vides.");
       return;
     }
+    if (hasFrames) {
+      const inScope = new Set(framePages.flatMap((page) => page.nodes.map((node) => node.id)));
+      nodes = nodes.filter((node) => inScope.has(node.id));
+    }
+    const captureOptions = hasFrames
+      ? { edgeIds: framePages.flatMap((page) => page.edges.map((edge) => edge.id)) }
+      : undefined;
     if (!hasFrames && nodes.length === 0) {
       setError("Aucun membre à exporter.");
       return;
@@ -404,8 +457,10 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
               logoUrl: p.logoUrl,
               secondaryLogoUrl: p.secondaryLogoUrl,
               chromeLayout: p.chromeLayout,
+              pageElements: p.frame.elements,
               placement: p.frame.page.placement,
               frameRect: frameRectPx(p.frame),
+              edgeIds: p.edges.map((edge) => edge.id),
               rfNodes: p.nodes
                 .map((n) => rfById.get(n.id))
                 .filter((n): n is NonNullable<typeof n> => Boolean(n)),
@@ -471,13 +526,14 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
           URL.revokeObjectURL(url);
         }
       } else if (kind === "clipboard") {
-        await copyFlowToClipboard(el, nodes);
+        await copyFlowToClipboard(el, nodes, captureOptions);
         setCopied(true);
         setTimeout(() => setCopied(false), 2500);
       } else if (kind === "web-zip") {
         const rfById = new Map(nodes.map((node) => [node.id, node]));
-        const pages = (allWebFramePages ?? []).map((page) => ({
+        const pages = framePages.map((page) => ({
           name: page.frame.name,
+          edgeIds: page.edges.map((edge) => edge.id),
           nodes: page.nodes
             .map((node) => rfById.get(node.id))
             .filter((node): node is NonNullable<typeof node> => Boolean(node)),
@@ -491,13 +547,14 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
         });
       } else if (kind === "png") {
         await exportFlowToPng(el, nodes, `${meta.title || "organigramme"}.png`, {
+          ...captureOptions,
           transparent: transparentBg,
           scale: webResolution === "high" ? 2.5 : 1.5,
         });
       } else if (kind === "svg") {
-        await exportFlowToSvg(el, nodes, `${meta.title || "organigramme"}.svg`, { transparent: transparentBg });
+        await exportFlowToSvg(el, nodes, `${meta.title || "organigramme"}.svg`, { ...captureOptions, transparent: transparentBg });
       } else {
-        const capture = await captureFlow(el, nodes, "png", 1, { transparent: transparentBg });
+        const capture = await captureFlow(el, nodes, "png", 1, { ...captureOptions, transparent: transparentBg });
         setWebPreviewUrl(capture.dataUrl);
       }
     } catch (err) {
@@ -529,7 +586,15 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
 
   return (
     <>
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+    <dialog
+      ref={exportDialogRef}
+      aria-label="Exporter"
+      onCancel={(event) => {
+        event.preventDefault();
+        handleClose();
+      }}
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-center justify-center bg-transparent p-4 backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex"
+    >
       <div
         className={`flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border shadow-2xl transition-all ${
           themeMode === "dark"
@@ -571,10 +636,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
               type="button"
               role="tab"
               aria-selected={activeTab === "web"}
-              onClick={() => {
-                setActiveTab("web");
-                if (hasFrames && scope === "all" && frames[0]) setScope(frames[0].id);
-              }}
+              onClick={() => setActiveTab("web")}
               className={`flex-1 rounded-lg py-2 text-xs font-semibold transition-all ${activeTab === "web" ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-white" : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"}`}
             >
               <span className="inline-flex items-center gap-1.5"><Globe2 className="h-3.5 w-3.5" /> Web & écran</span>
@@ -585,24 +647,31 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
             {/* Colonne Gauche : Configuration de la page */}
             <div className="flex flex-col gap-4">
 
-              {/* Périmètre (mode multi-pages) */}
-              {hasFrames && frames.length > 1 && (
+              {teamViewRootId && (
+                <p className="rounded-lg bg-primary-100 px-3 py-2 text-xs font-medium text-primary-900 dark:bg-primary-950 dark:text-primary-100">
+                  Équipe affichée · seules ses cartes visibles sont incluses dans le rendu.
+                </p>
+              )}
+              {exportFrames.length > 1 && (
                 <label className="flex flex-col gap-1.5">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-455 dark:text-zinc-500">
-                    {activeTab === "pdf" ? "Pages à exporter" : "Page à publier"}
+                    Pages à exporter
                   </span>
                   <div className="relative">
                     <select
                       value={scope}
                       onChange={(e) => {
-                        setScope(e.target.value);
+                        if (activeTab === "pdf") setPdfScope(e.target.value);
+                        else setWebScope(e.target.value);
+                        setError(null);
                         setWebPreviewUrl(null);
                       }}
                       className={selectClass}
                     >
-                      {activeTab === "pdf" && <option value="all">Toutes les pages ({frames.length})</option>}
-                      {frames.map((f) => (
-                        <option key={f.id} value={f.id}>
+                      <option value="all">Toutes les pages ({exportFrames.length})</option>
+                      <option value="chosen">Pages choisies</option>
+                      {exportFrames.map((f) => (
+                        <option key={f.id} value={frameId(f.id)}>
                           {f.name}
                         </option>
                       ))}
@@ -610,6 +679,36 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                     <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
                   </div>
                 </label>
+              )}
+
+              {scope === "chosen" && hasFrames && (
+                <fieldset className="grid max-h-40 gap-1 overflow-y-auto rounded-lg border border-zinc-200 px-3 pb-2 dark:border-zinc-800">
+                  <legend className="px-1 text-xs font-medium">Pages choisies ({framePages.length}/{exportFrames.length})</legend>
+                  <button type="button" disabled={busy !== null} onClick={() => {
+                    setSelectedPageIds(allPagesSelected ? [] : exportFrames.map((frame) => frame.id));
+                    setWebPreviewUrl(null);
+                    setError(null);
+                  }} className="min-h-8 justify-self-start rounded px-1 text-xs font-medium text-primary-700 hover:underline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300">
+                    {allPagesSelected ? "Tout désélectionner" : "Tout sélectionner"}
+                  </button>
+                  {exportFrames.map((frame) => (
+                    <label key={frame.id} className="flex min-h-8 items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        className={checkboxClass}
+                        checked={selectedPageIds.includes(frame.id)}
+                        disabled={busy !== null}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setSelectedPageIds((ids) => checked ? [...ids, frame.id] : ids.filter((id) => id !== frame.id));
+                          setWebPreviewUrl(null);
+                          setError(null);
+                        }}
+                      />
+                      {frame.name}
+                    </label>
+                  ))}
+                </fieldset>
               )}
 
               {/* Format de page & Orientation */}
@@ -722,18 +821,26 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                   <span>Répartir sur plusieurs feuilles</span>
                 </label>
                 )}
-                <label className={`mt-1 flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-[11px] transition-colors ${includeEditableSource ? "border-primary-300 bg-primary-50/70 text-primary-900 dark:border-primary-700 dark:bg-primary-950/30 dark:text-primary-100" : "border-zinc-200 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400"}`}>
-                  <input
-                    type="checkbox"
-                    checked={includeEditableSource}
-                    onChange={(e) => setIncludeEditableSource(e.target.checked)}
-                    className={checkboxClass}
-                  />
-                  <span>
-                    <span className="flex items-center gap-1.5"><b>Joindre une copie de travail modifiable</b>{includeEditableSource && <span className="rounded-full bg-primary-200 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-primary-800 dark:bg-primary-800 dark:text-primary-100">Document complet</span>}</span>
-                    <span className="mt-1 block leading-relaxed">Ajoute le document complet en pièce jointe : toutes les pages, les branches repliées et les coordonnées ou photos masquées restent accessibles au destinataire, même si vous n’exportez qu’une page. Réservez cette option aux personnes autorisées à recevoir toutes ces données.</span>
-                  </span>
-                </label>
+                <fieldset className="grid grid-cols-2 gap-2">
+                  <legend className="mb-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">Type de PDF</legend>
+                  {([false, true] as const).map((editable) => (
+                    <label key={String(editable)} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 px-2 text-xs has-checked:border-primary-500 has-checked:bg-primary-50 dark:border-zinc-800 dark:has-checked:bg-primary-950/40">
+                      <input
+                        type="radio"
+                        name="pdf-source"
+                        checked={includeEditableSource === editable}
+                        onChange={() => setIncludeEditableSource(editable)}
+                        className="size-4 shrink-0 accent-primary-600"
+                      />
+                      {editable ? "PDF de travail" : "PDF à diffuser"}
+                    </label>
+                  ))}
+                </fieldset>
+                {includeEditableSource && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">
+                    Le document complet est joint : toutes les pages, les branches repliées et les coordonnées ou photos masquées restent accessibles au destinataire, même si vous n’exportez qu’une page. Réservez cette option aux personnes autorisées à recevoir toutes ces données.
+                  </p>
+                )}
               </div>
               )}
 
@@ -767,7 +874,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                   <div className="min-w-0 flex-1">
                     <div>
                       <p className="text-xs font-bold text-zinc-750 dark:text-zinc-150">
-                          {preflight.errorCount > 0
+                          {emptyScope ? "Choisissez au moins une page." : !hasExportableMembers ? "Aucun membre à exporter." : preflight.errorCount > 0
                             ? `${preflight.errorCount} problème${preflight.errorCount > 1 ? "s" : ""} à corriger`
                             : preflight.warningCount > 0
                             ? `${preflight.warningCount} point${preflight.warningCount > 1 ? "s" : ""} à vérifier`
@@ -875,9 +982,14 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                       )}
                     </div>
 
+                    {hasExportableMembers && (
+                      <p className="text-center text-sm font-medium text-zinc-700 dark:text-zinc-200">
+                        {preflight.exportedPageCount} {preflight.exportedPageCount === 1 ? "page" : "pages"} · {includeEditableSource ? "PDF de travail" : "PDF à diffuser"}
+                      </p>
+                    )}
                     <button
                       onClick={() => run("preview")}
-                      disabled={busy !== null}
+                      disabled={busy !== null || !hasExportableMembers}
                       className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-xs font-bold shadow-sm transition-colors cursor-pointer ${
                         themeMode === "dark"
                           ? "bg-primary-600 text-white hover:bg-primary-500"
@@ -920,7 +1032,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                           <button
                             type="button"
                             aria-pressed={webResolution === "standard"}
-                            onClick={() => setWebResolution("standard")}
+                            onClick={() => { setWebResolution("standard"); setWebPreviewUrl(null); }}
                             className={`rounded-lg border px-2.5 py-2 text-left text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                               webResolution === "standard"
                                 ? "border-primary-500 bg-primary-50 text-primary-800 dark:bg-primary-950/30 dark:text-primary-200"
@@ -933,7 +1045,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                           <button
                             type="button"
                             aria-pressed={webResolution === "high"}
-                            onClick={() => setWebResolution("high")}
+                            onClick={() => { setWebResolution("high"); setWebPreviewUrl(null); }}
                             className={`rounded-lg border px-2.5 py-2 text-left text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                               webResolution === "high"
                                 ? "border-primary-500 bg-primary-50 text-primary-800 dark:bg-primary-950/30 dark:text-primary-200"
@@ -957,12 +1069,12 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                         />
                         <span>Fond transparent</span>
                       </label>
-                      <div className="flex flex-col gap-2">
+                      {!webBatch && <div className="flex flex-col gap-2">
                         <div className="flex justify-end">
                           <button
                             type="button"
                             onClick={() => run("web-preview")}
-                            disabled={busy !== null}
+                            disabled={busy !== null || !hasExportableMembers}
                             className="text-[10px] font-semibold text-primary-700 hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-primary-300"
                           >
                             {busy === "web-preview" ? "Génération…" : webPreviewUrl ? "Actualiser l’aperçu" : "Voir l’aperçu"}
@@ -981,13 +1093,13 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                         >
                           <img src={webPreviewUrl} alt="Aperçu de la publication Web" className="max-h-full max-w-full object-contain" />
                         </div>}
-                      </div>
+                      </div>}
                     </div>
 
                     <div className="flex flex-col gap-2.5 mt-2">
-                      <button
+                      {!webBatch && <button
                         onClick={() => run("png")}
-                        disabled={busy !== null}
+                        disabled={busy !== null || !hasExportableMembers}
                         className={`flex w-full items-center justify-center gap-2 rounded-xl py-3 text-xs font-bold shadow-sm transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer disabled:opacity-50 ${
                           themeMode === "dark"
                             ? "bg-primary-600 text-white hover:bg-primary-500"
@@ -996,12 +1108,12 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                       >
                         {busy === "png" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Image className="h-4 w-4" />}
                         <span>{busy === "png" ? "Génération du PNG…" : "Télécharger le PNG · Recommandé"}</span>
-                      </button>
+                      </button>}
 
-                      {hasFrames && frames.length > 1 && (
+                      {webBatch && (
                         <button
                           onClick={() => run("web-zip")}
-                          disabled={busy !== null}
+                          disabled={busy !== null || webExportablePageCount === 0}
                           className={`flex w-full items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 cursor-pointer ${
                             themeMode === "dark"
                               ? "border-zinc-800 text-zinc-300 hover:bg-zinc-800"
@@ -1012,15 +1124,15 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                           <span>
                             {busy === "web-zip" && exportProgress
                               ? `Préparation de la page ${exportProgress.current}/${exportProgress.total}…`
-                              : `Télécharger les ${frames.length} pages en PNG`}
+                              : `Télécharger le ZIP (${webExportablePageCount} ${webExportablePageCount === 1 ? "page" : "pages"})`}
                           </span>
                         </button>
                       )}
 
-                      <div className="flex gap-2.5">
+                      {!webBatch && <div className="flex gap-2.5">
                         <button
                           onClick={() => run("svg")}
-                          disabled={busy !== null}
+                          disabled={busy !== null || !hasExportableMembers}
                           className={`flex-1 flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-semibold transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer ${
                             themeMode === "dark"
                               ? "border-zinc-850 text-zinc-300 hover:bg-zinc-800"
@@ -1032,7 +1144,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                         </button>
                         <button
                           onClick={() => run("clipboard")}
-                          disabled={busy !== null}
+                          disabled={busy !== null || !hasExportableMembers}
                           className={`flex-1 flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-semibold transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer ${
                             copied
                               ? "border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/5"
@@ -1050,7 +1162,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
                           )}
                           <span>{busy === "clipboard" ? "Copie…" : copied ? "Image copiée" : "Copier l’image"}</span>
                         </button>
-                        </div>
+                        </div>}
                       </div>
                   </div>
                 )}
@@ -1062,14 +1174,22 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
         </div>
 
       </div>
-    </div>
+    </dialog>
     {pdfPreview && (
-      <div className="fixed inset-0 z-[60] flex flex-col bg-zinc-950/95 p-4 sm:p-6" role="dialog" aria-modal="true" aria-label="Aperçu du PDF">
+      <dialog
+        ref={previewDialogRef}
+        aria-label="Aperçu du PDF"
+        onCancel={(event) => {
+          event.preventDefault();
+          closePreview();
+        }}
+        className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none flex-col bg-zinc-950/95 p-4 backdrop:bg-zinc-950/95 open:flex sm:p-6"
+      >
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 pb-4 text-white">
           <div>
             <h3 className="text-sm font-bold">Aperçu exact du PDF</h3>
             <p className="mt-0.5 text-[11px] text-zinc-400">Ce document est celui qui sera téléchargé.</p>
-            {pdfPreview.editable && <p className="mt-1 inline-flex rounded-full bg-primary-500/20 px-2 py-0.5 text-[10px] font-semibold text-primary-200">Source OrganiTool intégrée · réouvrable</p>}
+            <p className="mt-1 text-xs font-medium text-primary-200">{pdfPreview.editable ? "PDF de travail · source complète intégrée" : "PDF à diffuser · rendu seul"}</p>
           </div>
           <div className="flex items-center gap-2">
             <a
@@ -1078,11 +1198,11 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
               className="inline-flex items-center gap-2 rounded-lg bg-primary-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-primary-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
             >
               <Download className="h-4 w-4" />
-              {pdfPreview.editable ? "Télécharger le PDF modifiable" : "Télécharger ce PDF"}
+              {pdfPreview.editable ? "Télécharger le PDF de travail" : "Télécharger le PDF à diffuser"}
             </a>
             <button
               type="button"
-              onClick={() => setPdfPreview(null)}
+              onClick={closePreview}
               className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
             >
               <X className="h-4 w-4" />
@@ -1095,7 +1215,7 @@ export function ExportDialog({ open, onClose, getViewportElement, themeMode = "l
           title="Aperçu du PDF généré"
           className="mx-auto min-h-0 w-full max-w-6xl flex-1 rounded-xl bg-white shadow-2xl"
         />
-      </div>
+      </dialog>
     )}
     </>
   );

@@ -1,3 +1,4 @@
+import { localImageSource } from "../lib/localImage";
 import { useState } from "react";
 import { NodeResizer, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
 import { Bold, Italic, Pencil, RotateCcw } from "lucide-react";
@@ -245,7 +246,7 @@ function ChromeElementImpl({ data, selected }: NodeProps & { data: ChromeElement
 
       {variant === "logo" ? (
         <img
-          src={value}
+          src={localImageSource(value)}
           alt={LABELS[chromeKey]}
           draggable={false}
           style={{

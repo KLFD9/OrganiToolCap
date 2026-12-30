@@ -17,6 +17,7 @@ export type OrgNodeStyle = z.infer<typeof OrgNodeStyleSchema>;
 export const OrgDisplayOptionsSchema = z.object({
   showPhotos: z.boolean().optional(),
   showRoles: z.boolean().optional(),
+  showQualifications: z.boolean().optional(),
   showDepartments: z.boolean().optional(),
   showEmails: z.boolean().optional(),
   showPhones: z.boolean().optional(),
@@ -36,10 +37,12 @@ export const OrgThemeSchema = z.object({
 export type OrgTheme = z.infer<typeof OrgThemeSchema>;
 
 /** Options d'affichage effectives : tout est affiché par défaut. */
-export function resolveDisplay(theme: Pick<OrgTheme, "display">): Required<OrgDisplayOptions> {
+export function resolveDisplay(theme: Pick<OrgTheme, "display"> & Partial<Pick<OrgTheme, "nodeStyle">>): Required<OrgDisplayOptions> & { departmentOnBorder: boolean } {
   return {
     showPhotos: theme.display?.showPhotos ?? true,
     showRoles: theme.display?.showRoles ?? true,
+    departmentOnBorder: theme.nodeStyle === "minimal",
+    showQualifications: theme.display?.showQualifications ?? true,
     showDepartments: theme.display?.showDepartments ?? true,
     showEmails: theme.display?.showEmails ?? true,
     showPhones: theme.display?.showPhones ?? true,
@@ -48,11 +51,14 @@ export function resolveDisplay(theme: Pick<OrgTheme, "display">): Required<OrgDi
 
 export const OrgNodeDataSchema = z.object({
   name: z.string(),
+  givenName: z.string().optional(),
+  familyName: z.string().optional(),
   role: z.string().optional(),
   department: z.string().optional(),
   email: z.string().optional(),
   phone: z.string().optional(),
   avatarUrl: z.string().optional(),
+  qualifications: z.array(z.object({ label: z.string().min(1), value: z.string().min(1) })).optional(),
 });
 export type OrgNodeData = z.infer<typeof OrgNodeDataSchema>;
 
@@ -75,6 +81,13 @@ export type OrgNode = z.infer<typeof OrgNodeSchema>;
 export const OrgEdgeKindSchema = z.enum(["hierarchy", "dotted"]);
 export type OrgEdgeKind = z.infer<typeof OrgEdgeKindSchema>;
 
+/** Position d'accroche manuelle sur le contour d'une carte (0 = début du côté, 1 = fin). */
+export const OrgEdgeAnchorSchema = z.object({
+  side: z.enum(["top", "bottom", "left", "right"]),
+  offset: z.number().min(0).max(1),
+});
+export type OrgEdgeAnchor = z.infer<typeof OrgEdgeAnchorSchema>;
+
 export const OrgEdgeSchema = z.object({
   id: z.string(),
   source: z.string(),
@@ -86,6 +99,14 @@ export const OrgEdgeSchema = z.object({
     .object({
       axis: z.enum(["x", "y"]),
       value: z.number(),
+    })
+    .optional(),
+  // Positions d'accroche optionnelles. L'absence conserve le snap automatique
+  // au centre des côtés, pour rester compatible avec les fichiers existants.
+  anchors: z
+    .object({
+      source: OrgEdgeAnchorSchema.optional(),
+      target: OrgEdgeAnchorSchema.optional(),
     })
     .optional(),
 });
@@ -139,6 +160,27 @@ export const ChromeLayoutSchema = z.object({
 export type ChromeLayout = z.infer<typeof ChromeLayoutSchema>;
 export type ChromeKey = keyof ChromeLayout;
 
+/**
+ * Élément libre posé sur une page explicite. Les coordonnées sont relatives à
+ * la feuille, en mm : un logo, une photo ou une note reste donc avec sa page
+ * quand celle-ci est déplacée sur le canvas. C'est volontairement distinct
+ * des cartes et des liens, qui conservent leur appartenance géométrique.
+ */
+export const PageElementSchema = z.object({
+  id: z.string(),
+  type: z.enum(["text", "image"]),
+  value: z.string(),
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+  fontSize: z.number().optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+});
+export type PageElement = z.infer<typeof PageElementSchema>;
+
 /** Format de page cible (cadre de page, frames, export). A2 = grande équipe / affiche. */
 export const PageSetupSchema = z.object({
   format: z.enum(["a4", "a3", "a2"]),
@@ -160,6 +202,9 @@ export const PageSetupSchema = z.object({
 export const OrgFrameSchema = z.object({
   id: z.string(),
   name: z.string(),
+  // Repère de navigation facultatif : aide à retrouver une entité dans le
+  // rail et sur l'étiquette du canvas, sans modifier le contenu imprimé.
+  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
   position: z.object({ x: z.number(), y: z.number() }),
   page: PageSetupSchema,
   // Titre / sous-titre propres à la page ; absents = hérités du document.
@@ -176,6 +221,10 @@ export const OrgFrameSchema = z.object({
     .optional(),
   // Disposition d'en-tête propre à la page ; absente = celle du document.
   chromeLayout: ChromeLayoutSchema.optional(),
+  // Éléments de composition propres à cette feuille (logos additionnels,
+  // photos, légendes…). Optionnel additif : les fichiers existants restent
+  // inchangés et les éléments ne sont jamais assimilés à des cartes.
+  elements: z.array(PageElementSchema).optional(),
 });
 export type OrgFrame = z.infer<typeof OrgFrameSchema>;
 

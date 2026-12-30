@@ -90,6 +90,22 @@ describe("analyzeExportPreflight", () => {
     expect(result.exportedPageCount).toBe(1);
   });
 
+  it("contrôle uniquement le sous-ensemble choisi et ignore les pages vides dans le total ZIP", () => {
+    const result = analyzeExportPreflight({
+      nodes: [node("one", 100, 100), node("three", 6100, 100, "")],
+      edges: [],
+      frames: [frame("Page 1"), frame("Page 2", 3000), frame("Page 3", 6000)],
+      theme,
+      scopeFrameIds: new Set(["Page 2", "Page 1"]),
+      destination: "web",
+    });
+    expect(result.exportedPageCount).toBe(1);
+    expect(result.exportedNodeCount).toBe(1);
+    expect(result.issues).toEqual([
+      expect.objectContaining({ code: "empty-page", pageId: "Page 2" }),
+    ]);
+  });
+
   it("détecte les chevauchements avec la hauteur réelle des cartes", () => {
     const result = analyzeExportPreflight({
       nodes: [node("a", 0, 0), node("b", 100, 50)],

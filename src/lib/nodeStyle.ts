@@ -1,16 +1,66 @@
+import { qualificationGroup } from "./qualificationGroup";
 import { isHierarchyEdge, type OrgDisplayOptions, type OrgEdge, type OrgNode, type OrgNodeStyle, type OrgTheme } from "../types/orgchart";
+
+export function cardSubtitle(node: OrgNode, display: OrgDisplayOptions): string | undefined {
+  return display.showRoles ? node.data.role || undefined : undefined;
+}
+
+export function cardQualifications(node: OrgNode, display: OrgDisplayOptions): string | undefined {
+  if (display.showQualifications === false) return undefined;
+  const abbreviations = { "Mécanique": "Méc.", "Électrique · BT": "BT", "Électrique · HTA": "HTA", Autres: "Autres" };
+  const groups = new Map<string, Set<string>>();
+  for (const { label, value } of node.data.qualifications ?? []) {
+    const key = abbreviations[qualificationGroup(label)];
+    const codes = groups.get(key) ?? new Set<string>();
+    for (const code of value.split(/\s*(?:[/,;]|\s-\s)\s*/)) {
+      if (code.trim()) codes.add(code.trim());
+    }
+    if (codes.size) groups.set(key, codes);
+  }
+  const lines = ["Méc.", "BT", "HTA", "Autres"].flatMap((group) => {
+    const codes = groups.get(group);
+    if (!codes) return [];
+    const rows = [group + " :"];
+    for (const code of codes) {
+      const last = rows.length - 1;
+      if (rows[last].length + code.length > 32 && rows[last] !== group + " :") rows.push(group + " : " + code);
+      else rows[last] += (rows[last].endsWith(":") ? " " : " · ") + code;
+    }
+    return rows;
+  });
+  return lines.join("\n") || undefined;
+}
+
+/** Preserve legacy full names and capitalise only a known family name. */
+export function cardName(node: OrgNode): string {
+  const name = node.data.name || "Sans nom";
+  const family = node.data.familyName?.trim();
+  if (!family) return name;
+  const escaped = family.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return name.replace(new RegExp(`(^|\\s)(${escaped})(?=$|\\s)`, "iu"), (_, prefix: string, match: string) => prefix + match.toLocaleUpperCase("fr-FR"));
+}
 
 /** Hauteur d'une carte identité/poste sans pôle ni coordonnées. */
 export const BASE_NODE_HEIGHT = 84;
+/** Espace supplémentaire avant le bloc d'habilitations, en px. */
+export const QUALIFICATIONS_EXTRA_GAP = 4;
+export const DYNAMIC_DEPARTMENT_INSET = 24;
+// Avec 240 px de largeur et 24 px d'inset, garder 16 px libres à droite de la poignée centrale.
+export const DYNAMIC_DEPARTMENT_WIDTH = 1 / 3;
+export const DYNAMIC_CONTACT_MARGIN = 10;
+export const DYNAMIC_CONTACT_PADDING = 9;
+const DYNAMIC_CONTACT_SAVING = (14 - DYNAMIC_CONTACT_MARGIN) + (12 - DYNAMIC_CONTACT_PADDING);
 
 /** Hauteur contractuelle de NodeCard, partagée avec le routage et les exports. */
-export function computeNodeHeight(node: OrgNode, display: OrgDisplayOptions): number {
+export function computeNodeHeight(node: OrgNode, display: OrgDisplayOptions & { departmentOnBorder?: boolean }): number {
   const hasDepartment = display.showDepartments && Boolean(node.data.department);
   const contactCount = [
     display.showEmails && Boolean(node.data.email),
     display.showPhones && Boolean(node.data.phone),
   ].filter(Boolean).length;
-  return BASE_NODE_HEIGHT + (hasDepartment ? 22 : 0) + (contactCount === 1 ? 34 : contactCount >= 2 ? 60 : 0);
+  const qualificationLines = cardQualifications(node, display)?.split("\n").length ?? 0;
+  return BASE_NODE_HEIGHT + qualificationLines * 16 + (qualificationLines ? QUALIFICATIONS_EXTRA_GAP : 0) + (hasDepartment && !display.departmentOnBorder ? 22 : 0) + (contactCount === 1 ? 34 : contactCount >= 2 ? 60 : 0)
+    - (display.departmentOnBorder && contactCount ? DYNAMIC_CONTACT_SAVING : 0);
 }
 
 /**

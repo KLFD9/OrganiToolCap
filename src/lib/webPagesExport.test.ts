@@ -46,15 +46,16 @@ describe("webPagesExport", () => {
     await exportWebPagesZip(
       document.body,
       [
-        { name: "Direction", nodes: [node] },
+        { name: "Direction", nodes: [node], edgeIds: ["direction"] },
         { name: "Page vide", nodes: [] },
-        { name: "Agence Sud", nodes: [node] },
+        { name: "Agence Sud", nodes: [node], edgeIds: ["agence"] },
       ],
       { title: "Organigramme CAP", transparent: true, scale: 2.5, onProgress: progress }
     );
 
     expect(captureFlow).toHaveBeenCalledTimes(2);
-    expect(captureFlow).toHaveBeenCalledWith(document.body, [node], "png", 2.5, { transparent: true });
+    expect(captureFlow).toHaveBeenNthCalledWith(1, document.body, [node], "png", 2.5, { transparent: true, edgeIds: ["direction"] });
+    expect(captureFlow).toHaveBeenNthCalledWith(2, document.body, [node], "png", 2.5, { transparent: true, edgeIds: ["agence"] });
     expect(progress.mock.calls).toEqual([[1, 2], [2, 2]]);
     expect(generatedBlob).not.toBeNull();
 

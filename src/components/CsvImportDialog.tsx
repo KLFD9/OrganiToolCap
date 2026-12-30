@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Modal } from "./Modal";
 import { FileSpreadsheet, GitBranch, ShieldCheck, TriangleAlert, Users, Wand2, X } from "lucide-react";
 import type { CsvImportResult } from "../lib/csvImport";
 
@@ -32,26 +33,12 @@ export function CsvImportDialog({
     };
   }, [result]);
 
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onCancel();
-    };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [busy, onCancel]);
-
   const panelClass = themeMode === "dark"
     ? "border-zinc-800 bg-zinc-950 text-zinc-100"
     : "border-zinc-200 bg-white text-zinc-900";
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="people-import-title"
-        className={`flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border shadow-2xl ${panelClass}`}
-      >
+    <Modal titleId="people-import-title" onCancel={onCancel} busy={busy} className={`max-w-xl ${panelClass}`}>
         <header className="flex items-start justify-between border-b border-zinc-200/70 px-6 py-5 dark:border-zinc-800">
           <div className="flex min-w-0 gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -138,8 +125,7 @@ export function CsvImportDialog({
             {busy ? "Préparation…" : "Créer l’organigramme"}
           </button>
         </footer>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
