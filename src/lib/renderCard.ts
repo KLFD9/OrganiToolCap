@@ -1,23 +1,15 @@
 import { capBrand } from "./capBrand";
 import type { Contact } from "./contactCard";
-import cap from "../assets/cap/logo_CAP_solo_purple.svg?raw";
-import byCap from "../assets/cap/logo-bycap.svg?raw";
-import engine from "../assets/cap/logo-engine.svg?raw";
-
-function silver(svg: string) {
-  return "data:image/svg+xml," + encodeURIComponent(svg.replace(/#472F74|#28295E/gi, "#FFFFFF"));
-}
-
-const marks = { cap: silver(cap), byCap: silver(byCap), engine: silver(engine) };
+import { whiteMark } from "./brandMarks";
 const images = new Map<string, Promise<HTMLImageElement>>();
 
-function loadMark(src: string) {
-  if (!images.has(src)) {
+function loadMark(id: Parameters<typeof whiteMark>[0]) {
+  if (!images.has(id)) {
     const image = new Image();
-    image.src = src;
-    images.set(src, image.decode().then(() => image));
+    image.src = whiteMark(id);
+    images.set(id, image.decode().then(() => image));
   }
-  return images.get(src)!;
+  return images.get(id)!;
 }
 
 type Matrix = { size: number; getModule(x: number, y: number): boolean };
@@ -25,8 +17,8 @@ type Matrix = { size: number; getModule(x: number, y: number): boolean };
 export async function renderCard(person: Contact, qr: Matrix, batch: boolean, linked = false) {
   const brand = capBrand(person.entity);
   const [mark, signature] = await Promise.all([
-    loadMark(brand.logo === "engine" ? marks.engine : marks.cap),
-    loadMark(marks.byCap),
+    loadMark(brand.logo),
+    brand.logo === "group" || brand.logo === "byCap" ? null : loadMark("byCap"),
   ]);
   const canvas = document.createElement("canvas");
   canvas.width = batch ? 720 : 1080;
@@ -77,9 +69,10 @@ export async function renderCard(person: Contact, qr: Matrix, batch: boolean, li
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  ctx.drawImage(mark, 78, 82, 330, 330 * mark.naturalHeight / mark.naturalWidth);
-  ctx.drawImage(signature, 784, 92, 216, 216 * signature.naturalHeight / signature.naturalWidth);
-  if (brand.logo !== "engine" && brand.name.toUpperCase() !== "CAP") {
+  const width = brand.logo === "group" ? 330 : 494;
+  ctx.drawImage(mark, 78, 72, width, width * mark.naturalHeight / mark.naturalWidth);
+  if (signature) ctx.drawImage(signature, 784, 92, 216, 216 * signature.naturalHeight / signature.naturalWidth);
+  if (brand.logo === "group" && brand.name.toUpperCase() !== "CAP") {
     label(brand.name.replace(/^CAP /i, "").toLocaleUpperCase("fr"), 80, 246, 35, "#eaeaf0", true, 660);
   }
   block(80, 292, 92, 10, brand.accent, 5);

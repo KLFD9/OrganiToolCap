@@ -24,6 +24,8 @@ L'app reprend automatiquement le dernier brouillon local disponible. Au premier 
 
 ## Fonctionnalités
 
+- **Diffusion par entité** — Dans l’annuaire, choisissez les sociétés à inclure dans le PDF ou le ZIP. [Voir les cartes](docs/apercus/cartes.png) et [l’annuaire de démonstration](docs/apercus/annuaire.pdf).
+
 - **Sélectionner la branche** depuis le panneau du responsable ou par clic droit. Les sous-équipes repliées se déplient. Faites glisser les cartes sélectionnées ensemble ou utilisez les flèches. Les liens fonctionnels seuls ne rattachent personne à cette sélection. Vérifiez le cadre de page après déplacement.
 - **Comparer un import** en sélectionnant un champ dans l’aperçu. Le filtre ne change pas les cases cochées. « Tout voir » permet de relire la sélection complète. La validation applique toutes les modifications des fiches cochées.
 - **Relire avant export** en vérifiant les avertissements concernant « Nouveau membre » et « Poste ». Ils tiennent compte des cartes exportées et de l’affichage des postes.

@@ -1,3 +1,4 @@
+import { marks, whiteMark } from "./brandMarks";
 import { capBrand, entityLabel } from "./capBrand";
 import { describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
@@ -66,4 +67,18 @@ describe("Éditions CAP", () => {
       image.mockRestore();
     }
   });
+});
+
+it("utilise les tracés fournis, blancs sur les cartes et vectoriels dans le PDF", () => {
+  for (const [entity, logo] of [["Groupes électrogènes", "generateur"], ["MARINE POWER", "marine"], ["Rental Power", "rental"], ["Tableau Distribution", "td"], ["Services généraux", "byCap"]] as const) {
+    expect(capBrand(entity).logo).toBe(logo);
+    expect(decodeURIComponent(whiteMark(logo))).toBe("data:image/svg+xml," + marks[logo].replaceAll("#472F74", "#FFFFFF"));
+    const pdf = directoryPdf([{ ...contact, entity, phone: "01 23 45 67 89" }], "").output();
+    expect(pdf).not.toContain("/Subtype /Image");
+    expect(pdf).toContain("tel:0123456789");
+    expect(pdf).toContain("mailto:claire@example.test");
+  }
+});
+it("n’ajoute aucun lien aux coordonnées vides ou invalides", () => {
+  expect(directoryPdf([{ ...contact, email: "aucune" }], "").output()).not.toContain("/URI");
 });

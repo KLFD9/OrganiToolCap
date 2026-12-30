@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { capBrand } from "../lib/capBrand";
 import { Eye, FileDown, QrCode, X } from "lucide-react";
-import { buildCardBatch, groupDirectory, reviewContacts } from "../lib/directoryEditions";
+import { buildCardBatch, entityName, groupDirectory, reviewContacts } from "../lib/directoryEditions";
 import type { Contact } from "../lib/contactCard";
 
 export function DirectoryExport({ rows, title, close }: {
@@ -22,7 +22,9 @@ export function DirectoryExport({ rows, title, close }: {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState(false);
   const busy = progress !== null;
-  const contacts = rows.map(row => ({
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const groups = groupDirectory(rows);
+  const contacts = rows.filter(row => !excluded.includes(entityName(row))).map(row => ({
     name: row.name, role: row.role, entity: row.entity,
     department: department ? row.department : "",
     phone: phone ? row.phone : "", email: email ? row.email : "",
@@ -88,9 +90,11 @@ export function DirectoryExport({ rows, title, close }: {
         </button>)}
       </div>
       <div className="max-h-36 overflow-auto">
-        {groupDirectory(batch ? ready : contacts).map(([name, members]) => <div key={name} className="flex justify-between border-b border-zinc-500/15 py-2">
-          <span className="flex items-center gap-2"><span className="size-2 rounded-full" style={{ backgroundColor: capBrand(name).accent }} />{name}</span><span className="tabular-nums">{members.length}</span>
-        </div>)}
+        {groups.map(([name, members]) => <label key={name} className="flex items-center gap-3 border-b border-zinc-500/15 py-2">
+          {groups.length > 1 && <input type="checkbox" checked={!excluded.includes(name)}
+            onChange={() => setExcluded(previous => previous.includes(name) ? previous.filter(n => n !== name) : [...previous, name])} />}
+          <span className="flex flex-1 items-center gap-2"><span className="size-2 rounded-full" style={{ backgroundColor: capBrand(name).accent }} />{name}</span><span className="tabular-nums">{batch ? ready.filter(row => entityName(row) === name).length : members.length}</span>
+        </label>)}
       </div>
       <div className="flex flex-wrap gap-4 text-xs">
         <label><input type="checkbox" checked={department} onChange={e => setDepartment(e.target.checked)} /> Pôle</label>
